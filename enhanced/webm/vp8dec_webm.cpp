@@ -344,6 +344,7 @@ paused:
 // advanced by hand shows its due frames.
 void WebM_FrameAllAutoFrames()
 {
+#ifndef T6_STORE_SP  // the livestream's camera
     GfxImage *image=webm_cameraImage;
     if(webm_cameraPixels!=nullptr && image!=nullptr && image->texture.basemap!=nullptr && webm_cameraPC!=nullptr && webm_cameraPC->deviceCount>0){
         EnterCriticalSection(&s_criticalSectionDxDevice);
@@ -370,6 +371,7 @@ void WebM_FrameAllAutoFrames()
         T6_COM_CALL(resource,2,unsigned long(WINAPI *)(void *));
         LeaveCriticalSection(&s_criticalSectionDxDevice);
     }
+#endif
     WebM_heapSetDec();
     __sync_add_and_fetch(&webm_playbacksLock.readCount,1);  // Sys_LockRead
     while(webm_playbacksLock.writeCount!=0)
@@ -388,7 +390,16 @@ static unsigned char ChromaByte(int value)  // B0093: clamped around the middle,
     value+=0x80;
     return static_cast<unsigned char>(value<0?0:(value>0xff?0xff:value));
 }
+#ifdef T6_STORE_SP
+static void WebM_ClearTo(GfxImage *image,float red,float green,float blue);
+void WebM_Clear(GfxImage *image)  // 140407810: the campaign's, with black compiled in
+{
+    WebM_ClearTo(image,0.0f,0.0f,0.0f);
+}
+static void WebM_ClearTo(GfxImage *image,float red,float green,float blue)
+#else
 void WebM_Clear(GfxImage *image,float red,float green,float blue)
+#endif
 {
     int value=static_cast<int>(red*0x1.30faep+6f+green*0x1.2b5eb8p+7f+blue*0x1.d11eb8p+4f);
     const unsigned char yValue=value<0?0:(value>0xff?0xff:static_cast<unsigned char>(value));
