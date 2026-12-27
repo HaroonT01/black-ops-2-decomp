@@ -471,6 +471,7 @@ def main():
                       "gfx_d3d/r_dpvs_static_simd.cpp", "gfx_d3d/r_model_lighting_simd.cpp",
                       "qcommon/cm_trace_simd.cpp", "xanim/dobj_simd.cpp", "gfx_vk/r_draw_staticmodel.cpp",
                       "gfx_d3d/r_model_skin_simd.cpp", "sound/sound_queue.cpp", "sound/snd_curve_simd.cpp",
+                      "groupvoice/voice_mixer.cpp",
                       "universal/com_cull_simd.cpp", "universal/com_geometry_simd.cpp",
                       "universal/com_direction_simd.cpp", "universal/com_quat_simd.cpp",
                       "physics/phys_colgeom_visitor_simd.cpp", "gfx_vk/vk_draw.cpp",

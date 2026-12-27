@@ -4,6 +4,9 @@
 #pragma once
 #include <math.h>
 #include <string.h>
+#ifdef __AVX2__
+#include <immintrin.h>
+#endif
 
 enum AudioFormat
 {
@@ -66,10 +69,30 @@ struct SincFilter
 		const int phase = static_cast<int>(place);
 		const float between = static_cast<float>(place - phase);
 		const float *const a = taps[phase], *const b = taps[phase + 1];
+#ifdef __AVX2__
+		// Eight taps at a time. The products are added in another order than below: the results differ by rounding.
+		static_assert(SINC_TAPS % 32 == 0, "whole rounds of four vectors");
+		const __m256 blend = _mm256_set1_ps(between);
+		__m256 sums[4] = {_mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps()};
+		for (int tap = 0; tap < SINC_TAPS; tap += 32)
+			for (int i = 0; i < 4; ++i)
+			{
+				const int at = tap + 8 * i;
+				const __m256 low = _mm256_loadu_ps(a + at);
+				const __m256 gain =
+				    _mm256_add_ps(low, _mm256_mul_ps(blend, _mm256_sub_ps(_mm256_loadu_ps(b + at), low)));
+				sums[i] = _mm256_add_ps(sums[i], _mm256_mul_ps(_mm256_loadu_ps(samples + at), gain));
+			}
+		const __m256 all = _mm256_add_ps(_mm256_add_ps(sums[0], sums[1]), _mm256_add_ps(sums[2], sums[3]));
+		const __m128 four = _mm_add_ps(_mm256_castps256_ps128(all), _mm256_extractf128_ps(all, 1));
+		const __m128 two = _mm_add_ps(four, _mm_movehl_ps(four, four));
+		return _mm_cvtss_f32(_mm_add_ss(two, _mm_shuffle_ps(two, two, 1)));
+#else
 		float sum = 0.0f;
 		for (int tap = 0; tap < SINC_TAPS; ++tap)
 			sum += samples[tap] * (a[tap] + between * (b[tap] - a[tap]));
 		return sum;
+#endif
 	}
 };
 

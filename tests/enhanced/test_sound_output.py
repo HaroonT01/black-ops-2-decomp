@@ -493,5 +493,6 @@ def check_native_queue(ctx):
             result.check_returncode()
 
 
-CHECKS = [check_native_queue, check_every_sample_once, check_late_mixer, check_late_mixer_at_192khz, check_channels, check_formats_and_rates, check_without_client3,
-          check_device_goes, check_chosen_device, check_restart, check_no_sound]
+CHECKS = [check_native_queue, check_every_sample_once, check_late_mixer, check_late_mixer_at_192khz, check_channels,
+          check_formats_and_rates, check_without_client3, check_device_goes, check_chosen_device,
+          check_restart, check_no_sound]

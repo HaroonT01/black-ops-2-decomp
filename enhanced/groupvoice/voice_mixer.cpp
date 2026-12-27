@@ -23,6 +23,7 @@ enum
 	MOST = 400 * VOICE_PER_MS,   // sound that would wait longer is dropped (after a hitch, say)
 
 	BLOCK = 256,
+	MOST_READ = 7 * BLOCK + SINC_TAPS,  // of a player's sound for a block, on the slowest device there is (8 kHz)
 };
 
 inline unsigned int Load(const volatile unsigned int &value)
@@ -59,6 +60,7 @@ struct Talker
 
 Talker s_talkers[VOICE_TALKERS];
 SincFilter s_playFilter;
+float s_sound[MOST_READ];  // what the filter reads of the talker being mixed: the audio thread's
 
 short s_micQueue[QUEUE];
 volatile unsigned int s_micWritten, s_micRead;
@@ -116,6 +118,15 @@ void RenderTalker(Talker &talker, float *mix, int frames, int rate)
 	const double pace = talker.pace == PACE_FASTER ? 1.02 : talker.pace == PACE_SLOWER ? 0.99 : 1.0;
 	const double step = pace * VOICE_SAMPLE_RATE / rate;
 	const float gain = talker.gain;
+	const bool straight = step == 1.0 && talker.fraction == 0.0;
+	// all the filter will look at, once: a device's frames share most of it
+	const unsigned int first = read - (SINC_TAPS / 2 - 1);
+	if (!straight)
+	{
+		const int most = static_cast<int>(talker.fraction + step * frames) + SINC_TAPS;
+		for (int i = 0; i < most; ++i)
+			s_sound[i] = Sample(talker, first + i, written);
+	}
 	for (int i = 0; i < frames; ++i)
 	{
 		if (static_cast<int>(written - read) <= 0)  // all played: the next sound starts over
@@ -124,15 +135,10 @@ void RenderTalker(Talker &talker, float *mix, int frames, int rate)
 			Store(talker.playing, 0);
 			break;
 		}
-		if (step == 1.0 && talker.fraction == 0.0)
+		if (straight)
 			mix[i] += gain * Sample(talker, read, written);
 		else
-		{
-			float around[SINC_TAPS];
-			for (int tap = 0; tap < SINC_TAPS; ++tap)
-				around[tap] = Sample(talker, read + tap - (SINC_TAPS / 2 - 1), written);
-			mix[i] += gain * s_playFilter.At(around, talker.fraction);
-		}
+			mix[i] += gain * s_playFilter.At(s_sound + (read - first) - (SINC_TAPS / 2 - 1), talker.fraction);
 		talker.fraction += step;
 		const int whole = static_cast<int>(talker.fraction);
 		talker.fraction -= whole;
