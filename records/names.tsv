@@ -11952,6 +11952,7 @@ t6sp_msstore	142369D90	data	store_r_txaa	?store_r_txaa@@3PEBUdvar_t@@EB		string	
 t6sp_msstore	142369BC8	data	store_r_zombieDarkness	?store_r_zombieDarkness@@3PEBUdvar_t@@EB		string	where the dvar registered as "r_zombieDarkness" is stored (tools/match/similar.py)	high
 t6sp_msstore	142369C10	data	store_vc_LUT	?store_vc_LUT@@3PEBUdvar_t@@EB		string	where the dvar registered as "vc_LUT" is stored (tools/match/similar.py)	high
 t6sp_msstore	142369BF0	data	store_r_monitorCount	store_r_monitorCount	gfx_d3d/r_dvars.cpp	string	where the dvar registered as "r_monitorCount" is stored (tools/match/similar.py)	high
+t6sp_msstore	142369DC8	data	r_aaSamplesMax	?r_aaSamplesMax@@3PBUdvar_t@@B	gfx_d3d/r_dvars.cpp	string	registered as "r_aaSamplesMax" (140812350) at 1405AE4DA and stored after it; set to 16 by R_CreateDeviceInternal (1405C7AA2)	high
 t6sp_msstore	140829D64	data	_Init_thread_epoch	_Init_thread_epoch	crt/thread_safe_statics.cpp	structure	the same offset (+0xC) in this build's TLS template as Store MP 1409C587C; MainWndProc 14040F650 reads it before _Init_thread_header	high
 t6sp_msstore	1408C3A00	data	nuge_physicsModule	?nuge_physicsModule@@3UjqModule@@A	win32/win_workercmds.cpp	structure	R_ToggleSmpFrameCmd 1405C3300 polls its Group (+0x18) where Store MP 14071B880 polls nuge_physicsModule's	high
 t6sp_msstore	14036D220	function	Com_Quit_f	?Com_Quit_f@@YAXXZ	qcommon/common.cpp	structure	Store MP 1403A5EE0: the same function by its instructions and references (tools/match/similar.py)	high

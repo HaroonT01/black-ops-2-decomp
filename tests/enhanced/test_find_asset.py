@@ -78,8 +78,8 @@ def run(ctx, function, state):
         w.u32(thread_ids + 4, RENDER)
         w.u32(va("s_databaseThreadId"), DATABASE)
         w.u8(va("r_glob") + 8, state["drawing"])
-        for name, zone in (("zone", 3), ("default", 0), ("new", 0)):
-            entry[name] = w.alloc(struct.pack("<IIQBBHI", 7, 0, 0x5000 + len(entry), zone, 0, 0, 0))
+        for i, (name, zone) in enumerate((("zone", 3), ("default", 0), ("new", 0))):
+            entry[name] = w.alloc(struct.pack("<IIQBBHI", 7, 0, 0x5000 + i, zone, 0, 0, 0))
         w_["name"] = w.cstr(state["name"])
         w.m.mu.reg_write(x86.UC_X86_REG_RDX, w_["name"])
     # the name is the first thing setup allocates after the entries, always at the same place
@@ -124,7 +124,7 @@ def check_map_aliases(ctx):
                  "maps/so__mp_dock.d3dbsp", "maps/so_", "maps/so_.d3dbsp"):
         state["name"] = name
         result, calls, used = run(ctx, ctx.enhanced("DB_FindXAssetHeader"), state)
-        assert result == 0x5000 and used == [1, 0, 0]
+        assert result == 0x5000 and used == [1, 0, 0], (name, result, used, calls)
         assert calls == ["enter", ("find", 7, name, "zone"), "leave"], calls
 
 
