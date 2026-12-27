@@ -18,7 +18,7 @@ def check_bone_lookup(ctx):
             flags.extend(["-mavx2", "-mno-fma"])
         subprocess.run([os.environ.get("CXX", "clang++"), "-std=c++17", "-O2", "-ffp-contract=off",
                         "-fno-strict-aliasing", "-DT6_STORE", *flags, "-I", root, "-I", root / "include",
-                        "-I", root / "tools/recon/include", root / "tests/enhanced/renderer_host/bones.cpp",
+                        "-idirafter", root / "tools/recon/include", root / "tests/enhanced/renderer_host/bones.cpp",
                         "-o", exe], check=True)
         subprocess.run([exe], check=True)
 

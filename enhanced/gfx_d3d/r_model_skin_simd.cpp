@@ -12,7 +12,11 @@ inline __m128 XYZ(const StoreSkinRow &row)
 	// The fourth component of the input can be uninitialised. Never feed it to an FP operation.
 	__m128 value;
 	__builtin_memcpy(&value, &row, sizeof(value));
-	return _mm_and_ps(value, _mm_castsi128_ps(_mm_set_epi32(0, -1, -1, -1)));
+	value = _mm_and_ps(value, _mm_castsi128_ps(_mm_set_epi32(0, -1, -1, -1)));
+	// Where the result's fourth component isn't stored, the compiler sees no use for the mask and computes with the
+	// memory as it is. (No instruction: this only hides where the value is from.)
+	__asm__("" : "+x"(value));
+	return value;
 }
 
 inline void WriteXYZ(StoreSkinRow &row, __m128 value)
