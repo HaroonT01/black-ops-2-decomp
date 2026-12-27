@@ -1,0 +1,9 @@
+title: BANHAMMER WARNING
+games: mp
+image: treyarch-uprising.png
+source: Treyarch, around Uprising (2013), from a screenshot (35.1110.1)
+
+Q: Why did the chicken cross the road?
+A: If we catch you cheating you will be permanently banned.
+
+Have a nice day!

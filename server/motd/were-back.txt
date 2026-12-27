@@ -1,0 +1,6 @@
+title: We're Back...
+games: mp
+image: treyarch-were-back.png
+source: Treyarch, before Black Ops III (2015), from a screenshot (43.1729.7)
+
+You've probably heard, Treyarch will be coming back with a new Call of Duty in 2015. Then again, you know we never left you.

@@ -9,3 +9,6 @@ __pycache__/
 *.map
 *.so
 /tools/assets/rust/*/target/
+
+# Treyarch's pictures for the messages of the day (docs/online-server.md)
+/server/motd/images/treyarch-*.png
