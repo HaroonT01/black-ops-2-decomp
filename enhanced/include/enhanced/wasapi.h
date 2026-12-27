@@ -28,7 +28,7 @@ enum : unsigned int
 	CAPTURE = 1,
 	CONSOLE = 0,                  // ERole: the default device, as DirectSound's and XAudio2's
 	DEVICE_ACTIVE = 1,            // DEVICE_STATE_ACTIVE
-	MOST_RATE = 384000,
+	MOST_RATE = 1536000,          // Windows offers what the device does: 768 kHz ones exist
 	MOST_CHANNELS = 32,
 	STOP_WAIT_MS = 3000,
 	OPEN_AGAIN_MS = 1000,

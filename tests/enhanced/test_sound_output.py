@@ -381,6 +381,18 @@ def check_late_mixer(ctx):
     assert got["blocksSubmitted"] * 256 - 48 * 500 < 2000, got  # no more room for that: no lasting delay
 
 
+def check_late_mixer_at_192khz(ctx):
+    """Lateness is judged by time, not by the device's frames: 20 ms late is no hitch at any rate."""
+    card = dict(channels=6, rate=192000, usual=1920, least=512)
+    got, sound, _ = run(ctx, ms=400, cards=[card], late=(40, 20000), wave=1)
+    left = sound[find_start(sound) + 800:, 0]
+    gaps = np.flatnonzero((left[1:] < 0.01) & (left[:-1] >= 0.01))
+    assert 1 <= len(gaps) <= 3, (len(gaps), got)
+    assert np.abs(np.diff(left)).max() < 0.007, np.abs(np.diff(left)).max()  # and it fades as slowly as at 48 kHz
+    got, sound, _ = run(ctx, ms=400, cards=[card], late=(60, 100000), wave=1)
+    assert got["blocksSubmitted"] * 256 - 48 * 300 < 2000, got
+
+
 def check_channels(ctx):
     shares = {1: [[1 / 6] * 6], 2: STEREO,
               4: [[0.558095276, 0, 0.394285709, 0.047619049, 0, 0], [0, 0.558095276, 0.394285709, 0.047619049, 0, 0],
@@ -399,8 +411,8 @@ def check_formats_and_rates(ctx):
         first = len(sound) - round(sound[-1, 5] * 16384)  # the ramp's own count: it starts below 16 bits' smallest step
         wanted = ramp(len(sound) - first, 5)
         assert np.allclose(sound[first + 128:, 5], wanted[128:], atol=2 ** (2 - bits) + 1e-6), bits
-    for rate, usual in ((44100, 441), (96000, 960)):
-        got, sound, _ = run(ctx, ms=120, cards=[dict(channels=6, rate=rate, usual=usual, least=usual)])
+    for rate, usual in ((44100, 441), (96000, 960), (192000, 512), (384000, 1024), (768000, 1024)):
+        got, sound, _ = run(ctx, ms=120 if rate < 192000 else 60, cards=[dict(channels=6, rate=rate, usual=usual, least=usual)])
         assert got["dry"] == 0, got
         tail = sound[-usual * 4:, 5]  # the ramp keeps its slope in time
         slope = np.diff(tail).mean() * rate / 48000 * 16384
@@ -481,5 +493,5 @@ def check_native_queue(ctx):
             result.check_returncode()
 
 
-CHECKS = [check_native_queue, check_every_sample_once, check_late_mixer, check_channels, check_formats_and_rates, check_without_client3,
+CHECKS = [check_native_queue, check_every_sample_once, check_late_mixer, check_late_mixer_at_192khz, check_channels, check_formats_and_rates, check_without_client3,
           check_device_goes, check_chosen_device, check_restart, check_no_sound]
