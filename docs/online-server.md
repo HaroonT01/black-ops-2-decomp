@@ -123,7 +123,7 @@ A second paragraph.
 ```
 
 The file's name is the message's (small letters, digits, `-` and `_`, up to 26). Settings come first, then an empty line,
-then the message. A line that starts with `#` is a note.
+then the message, if it has any text. A line that starts with `#` is a note.
 
 | Setting | |
 |---|---|
@@ -131,7 +131,7 @@ then the message. A line that starts with `#` is a note.
 | `from`, `until` | when it is shown: `2026-12-17` or `2026-12-17 18:30`, in UTC. A last day is shown to its end. Without `until` it stays |
 | `every year` | instead of those: `12-17 to 01-02`, both days included |
 | `games` | `mp`, `zm` or `mp zm`; both without it |
-| `image` | a file in the folder's `images`: a PNG of 256 x 256, 8-bit RGBA, under 128 KB; or `globe`, the picture the game makes itself. Without it the place stays empty |
+| `image` | a file in the folder's `images`: a PNG of 256 x 256, 8-bit RGBA, under 128 KB; or `globe`, the picture the game makes itself. Without it, or while the file isn't there, the place stays empty |
 | `source` | where it is from, for whoever reads the file |
 
 - **A message without dates is kept but not shown.** That is what Treyarch's other originals are here: give one dates to
@@ -151,8 +151,26 @@ changed, but when it has, it closes the player's lobby and party before it reads
 from 2025: the menu hands it back as text made from a 32-bit float (`%0.8g`, hks_obj_tolstring), which is exact up to
 16,777,216. With a higher one the game never learned that the message had been seen, and opened it again at once.
 
-The originals are Treyarch's text: the holiday one from a photo of the screen, the others from the online files in
-[assets/server-files.md](assets/server-files.md). None has its picture; those weren't in the files.
+The library has these of Treyarch's, all but the first kept without dates:
+
+| File | Title | From |
+|---|---|---|
+| `holidays-2012` | Happy Holidays! | a photo of the screen |
+| `launch-day-2012` | Launch Day! | the online files in [assets/server-files.md](assets/server-files.md) |
+| `revolution-2013` | Revolution Is Coming | the online files; picture from a screenshot |
+| `banhammer-2013` | BANHAMMER WARNING | the online files |
+| `league-play-2013-pt` | Venha ver o Jogo de Liga! | the online files |
+| `banhammer-chicken-2013` | BANHAMMER WARNING (the joke) | a screenshot, with its picture |
+| `camo-vote-2013` | New Personalization Packs | a photo of the screen, without a picture |
+| `apocalypse-2013` | Apocalypse | a small screenshot, with its picture |
+| `were-back` | We're Back... | a screenshot, with its picture |
+| `and-so-it-begins-2015` | And so it begins... | a photo of the screen, with its picture; it had no text |
+| `mw4-beta` | MW4 OPEN BETA LIVE NOW | a screenshot that cuts its picture off |
+| `mw4-launch` | MODERN WARFARE 4 IS LIVE NOW | a screenshot, with its picture |
+
+Their pictures are named `treyarch-<name>.png` and are not committed, like the other original files: this repo is public.
+They go into `server/motd/images/`, where git ignores them. The banner some had below the text, with an offer from the
+store, is left out.
 
 ## The requests
 

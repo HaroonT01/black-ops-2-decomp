@@ -1,0 +1,4 @@
+title: And so it begins...
+games: mp
+image: treyarch-tree.png
+source: Treyarch, April 2015, from a photo of the screen (44.1820.10). It had no text.

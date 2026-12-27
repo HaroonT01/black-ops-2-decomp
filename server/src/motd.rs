@@ -59,6 +59,8 @@ enum Image {
     None,
     Globe,
     Png(Vec<u8>),
+    /// The file isn't there: the message is shown without it
+    Missing(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -151,9 +153,10 @@ fn version(since: i64) -> i64 {
 }
 
 /// What a text file says: lines of "name: value", an empty line, and the message
-fn parse(contents: &str, image: impl Fn(&str) -> Result<Vec<u8>, String>) -> Result<Message, String> {
+fn parse(contents: &str, image: impl Fn(&str) -> Result<Image, String>) -> Result<Message, String> {
     let contents = contents.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-    let (head, text) = contents.split_once("\n\n").ok_or("no empty line between the settings and the message")?;
+    // (one has only a title)
+    let (head, text) = contents.split_once("\n\n").unwrap_or((&contents, ""));
     let text = text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
     let mut message = Message {
         title: String::new(),
@@ -176,7 +179,7 @@ fn parse(contents: &str, image: impl Fn(&str) -> Result<Vec<u8>, String>) -> Res
         match name {
             "title" => message.title = value.to_string(),
             "image" if value == "globe" => message.image = Image::Globe,
-            "image" => message.image = Image::Png(image(value)?),
+            "image" => message.image = image(value)?,
             "games" => {
                 let games: Option<Vec<Game>> = value.split_whitespace().map(Game::from_name).collect();
                 let games = games.filter(|g| !g.is_empty()).ok_or_else(bad)?;
@@ -207,13 +210,13 @@ fn parse(contents: &str, image: impl Fn(&str) -> Result<Vec<u8>, String>) -> Res
         (None, Some(_), None) => return Err("until needs from".into()),
         _ => return Err("either every year, or from and until".into()),
     };
+    if message.title.is_empty() {
+        return Err("no title".into());
+    }
     // The client takes strings as they are written: there is no way to escape anything
     for (what, value, longest) in
         [("title", &message.title, LONGEST_TITLE), ("message", &message.text, LONGEST_TEXT)]
     {
-        if value.is_empty() {
-            return Err(format!("no {what}"));
-        }
         if value.len() > longest {
             return Err(format!("the {what} has {} bytes, and the game has room for {longest}", value.len()));
         }
@@ -286,6 +289,9 @@ impl Library {
             let id = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             match self.read(path, &id) {
                 Ok(message) => {
+                    if let Image::Missing(why) = &message.image {
+                        wrong.push(format!("{}: shown without its image: {why}", path.display()));
+                    }
                     messages.insert(id, message);
                 }
                 Err(why) => {
@@ -311,9 +317,13 @@ impl Library {
             if Path::new(name).file_name().is_none_or(|n| n != name) {
                 return Err(format!("{name} isn't the name of a file in images"));
             }
-            let data = std::fs::read(self.folder.join("images").join(name)).map_err(|e| format!("{name}: {e}"))?;
-            check_png(&data).map_err(|why| format!("{name}: {why}"))?;
-            Ok(data)
+            match std::fs::read(self.folder.join("images").join(name)) {
+                Ok(data) => {
+                    check_png(&data).map_err(|why| format!("{name}: {why}"))?;
+                    Ok(Image::Png(data))
+                }
+                Err(e) => Ok(Image::Missing(format!("{name}: {e}"))),
+            }
         })
     }
 
@@ -358,10 +368,11 @@ impl Library {
             version(self.since(game, now)?),
             to.clamp(1, i64::from(i32::MAX)),
             message.title,
-            message.text
+            // the game takes an empty text for no message at all (src/ui/ui_motd.cpp)
+            if message.text.is_empty() { " " } else { &message.text }
         );
         match message.image {
-            Image::None => {}
+            Image::None | Image::Missing(_) => {}
             Image::Globe => write!(json, ",\"image\":\"{GLOBE}\"").unwrap(),
             Image::Png(_) => write!(json, ",\"image\":\"motd_{id}\"").unwrap(),
         }
@@ -423,7 +434,7 @@ mod tests {
     }
 
     fn read(contents: &str) -> Result<Message, String> {
-        parse(contents, |name| if name == "a.png" { Ok(vec![1]) } else { Err("no such image".into()) })
+        parse(contents, |name| if name == "a.png" { Ok(Image::Png(vec![1])) } else { Err("no such image".into()) })
     }
 
     fn library(messages: &[(&str, &str)]) -> Library {
@@ -461,8 +472,7 @@ mod tests {
         assert_eq!((m.title.as_str(), m.text.as_str()), ("Hi", "One\n\nTwo's"));
         assert_eq!((m.multiplayer, m.zombies, m.when, m.image), (false, true, When::Never, Image::Png(vec![1])));
         for (wrong, why) in [
-            ("title: a", "no empty line"),
-            ("title: a\n\n", "no message"),
+            ("title: a\nno empty line before this", "no \"name: value\""),
             ("games: mp\n\ntext", "no title"),
             ("title: a\ntitle: b\n\ntext", "twice"),
             ("title: a\ncolour: b\n\ntext", "no setting"),
@@ -479,6 +489,9 @@ mod tests {
         ] {
             let error = read(wrong).unwrap_err();
             assert!(error.contains(why), "{wrong}: {error}");
+        }
+        for only in ["title: a", "title: a\n", "title: a\n\n"] {
+            assert_eq!(read(only).unwrap().text, "");
         }
         assert!(read(&format!("title: {}\n\ntext", "a".repeat(63))).is_ok());
         assert!(read(&format!("title: {}\n\ntext", "a".repeat(64))).is_err());
@@ -533,6 +546,8 @@ mod tests {
         let json = l.message(Game::Multiplayer, at("2026-02-15")).unwrap();
         assert!(json.contains("\"image\":\"motd_local\"") && json.contains("\"expiration\":2147483647"), "{json}");
         assert_eq!(l.message(Game::Multiplayer, at("2025-01-01")), None);
+        l.messages.get_mut("a").unwrap().text.clear();
+        assert!(l.message(Game::Zombies, at("2026-01-15")).unwrap().contains("\"message\":\" \""));
         assert_eq!((l.image("motd_a"), l.image("motd_b"), l.image("a"), l.image("motd_c")), (Some(&[1u8][..]), None, None, None));
     }
 
@@ -582,8 +597,15 @@ mod tests {
         assert_eq!(l.refresh(later(2)).len(), 2);
         assert_eq!(l.title(Game::Zombies, now), Some("First"));
         assert!(l.refresh(later(3)).is_empty(), "told once");
+        // an image that isn't there leaves its message without one, until it comes
+        write("two.txt", b"title: Two\nfrom: 2026-02-01\nimage: later.png\n\nText");
+        assert!(l.refresh(later(4)).iter().any(|w| w.contains("without its image")));
+        assert!(!l.message(Game::Zombies, now).unwrap().contains("image\":"));
+        write("images/later.png", &png(256, 6));
+        l.refresh(later(5));
+        assert!(l.message(Game::Zombies, now).unwrap().contains("motd_two"));
         std::fs::remove_file(folder.join("one.txt")).unwrap();
-        l.refresh(later(4));
+        l.refresh(later(6));
         assert_eq!(l.title(Game::Zombies, now), Some("Two"));
         std::fs::remove_dir_all(&folder).unwrap();
     }
@@ -591,7 +613,10 @@ mod tests {
     #[test]
     fn the_library_that_comes_with_it() {
         let mut l = Library::new(concat!(env!("CARGO_MANIFEST_DIR"), "/motd"));
-        assert_eq!(l.refresh(Instant::now()), Vec::<String>::new());
+        // (Treyarch's images aren't in the repo)
+        for wrong in l.refresh(Instant::now()) {
+            assert!(wrong.contains("without its image: treyarch-"), "{wrong}");
+        }
         for game in [Game::Multiplayer, Game::Zombies] {
             assert_eq!(l.title(game, at("2027-12-25")), Some("Happy Holidays!"));
             assert_eq!(l.title(game, at("2027-06-01")), Some("Welcome to Black Ops II"));
