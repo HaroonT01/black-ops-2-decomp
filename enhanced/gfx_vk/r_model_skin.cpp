@@ -18,6 +18,9 @@ extern const dvar_t *r_gpuSkinning;
 extern const dvar_t *r_vkAllResources;
 #endif
 extern const dvar_t *store_imageCreateDvar;
+#ifdef T6_D3D12
+extern const dvar_t *r_dxAllResources;
+#endif
 extern void *store_142C3E760;  // the front end's copy of the frame's skinned vertex cache
 extern "C" {
 extern GfxVertexBufferState store_skinnedVertexPool[2];
@@ -267,6 +270,14 @@ void R_InitSkinnedVertexBuffers(SkinnedVertsDef *def)
 // The front end goes on to its other frame, which the render thread is done with.
 void R_VkSkinFrameStart()
 {
+#ifdef T6_D3D12
+	if (gfx::g_renderer != nullptr && r_dxAllResources)
+	{
+		const int way = Dvar_GetInt(r_dxAllResources);
+		gfx::g_renderer->device.useRecords = gfx::g_renderer->device.allResources && way != 0;
+		gfx::g_renderer->device.useIndirect = way != 2;
+	}
+#endif
 	gfx::Renderer *const renderer = gfx::g_renderer;
 #ifndef T6_D3D12
 	// (read once by each draw, which then takes one way or the other: the renderer may be drawing)

@@ -185,6 +185,10 @@ struct Device
 	ID3D12Fence *fence;                       // counts the frames' submissions
 	ID3D12GraphicsCommandList *begin, *end;   // the back buffer's change into a target and back
 	D3D12_FEATURE_DATA_D3D12_OPTIONS options;
+	ID3D12CommandSignature *drawIndexed;      // for a list of draws in one command; null: they are recorded one by one
+	bool allResources;                        // shaders can index every texture and sampler (P0234)
+	bool useRecords;                          // with those: draws reach what they read through their record (r_dxAllResources)
+	bool useIndirect;                         // and a run of them is one command
 	bool tearing;                             // presents without v-sync may tear (and so go at any rate)
 	bool fullScreenExclusive;
 	Latency latency;

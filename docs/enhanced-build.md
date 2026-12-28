@@ -64,6 +64,17 @@ or a buffer. Measured on mp_la from a spawn: 1,782 draws are 365 recorded comman
 `r_vkAllResources 0` goes back to binding everything (and draws models one at a time). A graphics card without descriptor
 indexing keeps P0226's way. Not measured on a graphics card yet.
 
+**P0234, every texture within reach in Direct3D 12** (`enhanced/gfx_dx12/dxbc_records.cpp`, `dx_pass.cpp`;
+docs/d3d12-renderer.md). P0226's and P0227's draw lists for the Direct3D 12 renderer: the game's shaders are rewritten as they
+load so that they find a draw's textures and values themselves, and draws with the same shaders and state go out as one
+command. Measured on mp_la from a spawn: 2,110 draws are about 395 recorded commands instead of 2,600. The picture is the same as with it off. `r_dxAllResources 0` goes back to
+binding everything for each draw. Not measured on a graphics card yet.
+
+**P0236, Direct3D 12 pipelines made while loading** (`enhanced/gfx_dx12/dx_warm.cpp`). The first frames of a match, and the
+first look at something new, waited for the driver to compile shaders. What was needed is kept in a file beside the DLL
+(`t6_enhanced_d3d12.pipelines`), and from the second time a map is played it is made during the loading screen, on a thread
+of its own. Not measured on a graphics card yet.
+
 **P0228, Vulkan on Intel, and a renderer that stops** (`enhanced/gfx_vk/vk_context.cpp`, `vk_draw.cpp`, `vk_device.cpp`,
 `rb_backend.cpp`, `enhanced/qcommon/renderer_choice.cpp`). On an Intel Arc laptop (Windows driver 101.9261) the device was
 lost in the first frames. That driver has been seen to lose what is sent as pushed descriptors, which every draw and the

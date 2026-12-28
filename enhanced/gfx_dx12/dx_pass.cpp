@@ -17,11 +17,14 @@ struct Barriers
 {
 	Commands commands;
 	uint32_t count;
+	CommandContext *drawing;  // set while a draw is made ready: the draws kept back go first, if there is anything to record
 	D3D12_RESOURCE_BARRIER items[MAX_BARRIERS];
 };
 
 void Record(Barriers *barriers)
 {
+	if (barriers->count != 0 && barriers->drawing != nullptr)
+		FlushDraws(barriers->drawing);
 	if (barriers->count != 0)
 		barriers->commands->ResourceBarrier(barriers->count, barriers->items);
 	barriers->count = 0;
@@ -127,7 +130,7 @@ DrawBindings &Bound(PassState *state)
 // The list, for a copy.
 Commands CopyCommands(PassState *state)
 {
-	return Recording(state) ? state->context->current : nullptr;
+	return Recording(state) ? CurrentCommands(state->context) : nullptr;
 }
 
 // A copy's subresources to `to`; or back, for a texture that isn't a target, to where shaders read it.
@@ -222,8 +225,8 @@ void ClearColor(PassState *state, TargetView *view, const float color[4])
 {
 	if (view == nullptr || view->kind == TARGET_DEPTH || !Recording(state))
 		return;
-	Barriers barriers;
-	barriers.commands = state->context->current;
+	Barriers barriers = {};
+	barriers.commands = CurrentCommands(state->context);
 	barriers.count = 0;
 	ToAttachment(state, &barriers, view);
 	Record(&barriers);
@@ -238,8 +241,8 @@ void ClearDepthStencil(PassState *state, TargetView *view, uint32_t flags, float
 		(flags & CLEAR_STENCIL && view->aspect & ASPECT_STENCIL ? D3D12_CLEAR_FLAG_STENCIL : 0);
 	if (wanted == 0)
 		return;
-	Barriers barriers;
-	barriers.commands = state->context->current;
+	Barriers barriers = {};
+	barriers.commands = CurrentCommands(state->context);
 	barriers.count = 0;
 	ToAttachment(state, &barriers, view);
 	Record(&barriers);
@@ -252,8 +255,9 @@ Commands PrepareDraw(PassState *state, PassFormats *formats)
 	if (!Recording(state))
 		return nullptr;
 	const Commands commands = state->context->current;
-	Barriers barriers;
+	Barriers barriers = {};
 	barriers.commands = commands;
+	barriers.drawing = state->context;
 	barriers.count = 0;
 	// the bound textures readable: a mip that is a target can't be (Direct3D 11 unbinds it)
 	for (uint32_t slot = 0; slot < PASS_SHADER_RESOURCES; ++slot)
@@ -285,6 +289,7 @@ Commands PrepareDraw(PassState *state, PassFormats *formats)
 	DrawBindings &bound = Bound(state);
 	if (!bound.targets)
 	{
+		FlushDraws(state->context);
 		D3D12_CPU_DESCRIPTOR_HANDLE colors[CONTEXT_MAX_COLOR_TARGETS], depth;
 		const Device *device = state->context->device;
 		for (uint32_t i = 0; i < state->colorCount; ++i)
@@ -342,48 +347,230 @@ bool LatchedConstants(PassState *state, CameraLatch *latch, uint32_t slot, D3D12
 	return true;
 }
 
-// `models`: the records of a batch, whose first the draw reads as cb3 (DrawModelBatch); null: what is bound.
-Commands BindDraw(PassState *state, PipelineTable *pipelines, DrawTopology topology, const Constants *models = nullptr, int32_t *baseVertex = nullptr)
+D3D12_GPU_VIRTUAL_ADDRESS AddressOf(const Constants &constants)
+{
+	return constants.buffer->address + constants.offset;
+}
+
+// The place of a draw's record: its window, and its number there.
+struct RecordPlace
+{
+	D3D12_GPU_VIRTUAL_ADDRESS window;
+	uint32_t number;
+};
+
+// The next draw's `count` records written and linked to its cb1, cb2 and table, all of them in one window (dxbc_records.h).
+// `models` are records with their cb3 already in them; without them the draw has one, with the cb3 set last. What didn't change
+// since the last draw is not written again. False when something can't be had: the draw binds everything itself then.
+bool LinkRecords(PassState *state, const PipelineLayout *layout, const Constants *models, uint32_t count, RecordPlace *place)
+{
+	CommandContext *const context = state->context;
+	const ShaderInterface &vs = state->vertexShader->info;
+	const ShaderInterface *const ps = state->pixelShader != nullptr ? &state->pixelShader->info : nullptr;
+	const auto pixelReads = [&](uint32_t slot) { return ps != nullptr && ps->constantBufferVec4s[slot] != 0; };
+	const auto reads = [&](uint32_t slot) { return vs.constantBufferVec4s[slot] != 0 || pixelReads(slot); };
+	auto &linked = state->linked;
+	if (linked.epoch != context->epoch)
+	{
+		linked = {};
+		linked.epoch = context->epoch;
+	}
+	// the table: a register the shaders don't have keeps what it had
+	bool same = true;
+	const auto name = [&](uint32_t at, ViewHandle view) {
+		same = same && linked.table[at] == (view & DESCRIPTOR_INDEX);
+		linked.table[at] = view & DESCRIPTOR_INDEX;
+	};
+	const uint32_t textures = ps != nullptr ? ps->textures : 0, samplers = ps != nullptr ? ps->samplers : 0;
+	for (uint32_t left = textures; left != 0; left &= left - 1)
+	{
+		const uint32_t reg = static_cast<uint32_t>(__builtin_ctz(left));
+		const Image *const texture = state->textures[reg];
+		const uint32_t dimension = ps->textureDim[reg];
+		name(reg, texture != nullptr && texture->view != 0 ? texture->view : layout->empty[dimension < 7 ? dimension : 0]);
+	}
+	for (uint32_t left = samplers; left != 0; left &= left - 1)
+	{
+		const uint32_t reg = static_cast<uint32_t>(__builtin_ctz(left));
+		name(TABLE_REGISTERS + reg, layout->samplers->unique[state->samplers[reg]]);
+	}
+	if (!same)
+		linked.tableAddress = 0;
+	const D3D12_GPU_VIRTUAL_ADDRESS WINDOW = ~static_cast<D3D12_GPU_VIRTUAL_ADDRESS>(WINDOW_BYTES - 1);
+	// (what is allocated in a full window lies in the next one: start over, everything in that)
+	for (uint32_t attempt = 0; attempt < 4; ++attempt)
+	{
+		const ConstantRing &ring = context->rings[context->slot];
+		const D3D12_GPU_VIRTUAL_ADDRESS window = (ring.buffers[ring.current].address + ring.used) & WINDOW;
+		const auto inside = [&](D3D12_GPU_VIRTUAL_ADDRESS address) { return (address & WINDOW) == window; };
+		const auto row = [&](D3D12_GPU_VIRTUAL_ADDRESS address) { return static_cast<uint32_t>(address - window) / 16; };
+		uint32_t links[4] = {};
+		bool moved = false;
+		for (uint32_t slot = 1; slot < 3 && !moved; ++slot)
+		{
+			if (!reads(slot))
+				continue;
+			auto &constants = state->constants[slot];
+			if (constants.data == nullptr)
+				return false;
+			const auto address = [&] { return constants.buffer->address + constants.offset; };
+			if (constants.epoch != context->epoch || constants.buffer == nullptr || !inside(address()))
+			{
+				if (!UploadConstants(state, slot))
+					return false;
+				moved = !inside(address());
+			}
+			if (slot == 2)
+			{
+				links[LINK_CB2] = row(address());
+				continue;
+			}
+			links[LINK_PIXEL_CB1] = links[LINK_VERTEX_CB1] = row(address());
+			if (moved || vs.constantBufferVec4s[1] == 0 || state->cameraMode == CAMERA_LATCH_OFF)
+				continue;
+			if (constants.latchedEpoch != context->epoch || !inside(constants.latched))
+				constants.latchedFrom = 0;
+			D3D12_GPU_VIRTUAL_ADDRESS latched;
+			if (!LatchedConstants(state, layout->latch, slot, address(), &latched))
+				return false;
+			moved = !inside(latched);
+			links[LINK_VERTEX_CB1] = row(latched);
+		}
+		if (moved)
+			continue;
+		if ((textures | samplers) != 0)
+		{
+			if (linked.tableAddress == 0 || !inside(linked.tableAddress))
+			{
+				Constants table;
+				if (!AllocateConstants(context, TABLE_BYTES, &table, 16))
+					return false;
+				memcpy(table.data, linked.table, sizeof(linked.table));
+				linked.tableAddress = AddressOf(table);
+				if (!inside(linked.tableAddress))
+					continue;
+			}
+			links[LINK_TABLE] = row(linked.tableAddress);
+		}
+		const auto &model = state->constants[3];
+		const bool placed = models == nullptr && reads(3);
+		D3D12_GPU_VIRTUAL_ADDRESS from = 0;
+		if (placed)
+		{
+			if (model.data == nullptr)
+				return false;
+			from = model.epoch == context->epoch && model.buffer != nullptr ? model.buffer->address + model.offset : 0;
+		}
+		Constants records;
+		if (models == nullptr && linked.recordAddress != 0 && inside(linked.recordAddress) && memcmp(linked.links, links, sizeof(links)) == 0 &&
+		    (!placed || (from != 0 && linked.modelAddress == from)))
+		{
+			*place = {window, static_cast<uint32_t>(linked.recordAddress - window) / MODEL_RECORD};
+			return true;
+		}
+		if (models != nullptr && inside(AddressOf(*models)))
+			records = *models;
+		else
+		{
+			if (!AllocateModels(context, count, &records))
+				return false;
+			if (!inside(AddressOf(records)))
+				continue;
+			if (models != nullptr)
+				memcpy(records.data, models->data, static_cast<size_t>(count) * MODEL_RECORD);
+			else if (placed)
+				memcpy(records.data, model.data, model.size < MODEL_BYTES ? model.size : static_cast<uint32_t>(MODEL_BYTES));
+		}
+		for (uint32_t i = 0; i < count; ++i)
+			memcpy(static_cast<unsigned char *>(records.data) + static_cast<size_t>(i) * MODEL_RECORD + RECORD_LINKS_ROW * 16, links, sizeof(links));
+		if (models == nullptr)
+		{
+			memcpy(linked.links, links, sizeof(links));
+			linked.modelAddress = from;
+			linked.recordAddress = AddressOf(records);
+		}
+		*place = {window, static_cast<uint32_t>(AddressOf(records) - window) / MODEL_RECORD};
+		return true;
+	}
+	return false;
+}
+
+// How a draw reads what is its own.
+struct DrawRecords
+{
+	const Constants *models;  // the records of a batch (DrawModelBatch), whose first is cb3 for a draw without links; null: cb3 is what is bound
+	uint32_t count;
+	bool linked;              // out: the draw reads them itself, and has the number of the first
+	uint32_t number;
+};
+
+// Everything the draw needs on the list. The list, which may have draws kept back: whoever records a draw on it flushes them first.
+// Null: the draw can't be made.
+Commands BindDraw(PassState *state, PipelineTable *pipelines, DrawTopology topology, DrawRecords *records, int32_t *baseVertex = nullptr)
 {
 	PassFormats formats;
-	const Commands commands = PrepareDraw(state, &formats);
-	if (commands == nullptr)
+	const Commands recording = PrepareDraw(state, &formats);
+	if (recording == nullptr)
 		return nullptr;
 	const PipelineLayout *layout = pipelines->layout;
 	const Device *device = state->context->device;
+	RecordPlace place = {};
+	const bool linked = DrawsWithRecord(state) && LinkRecords(state, layout, records->models, records->count, &place);
+	records->linked = linked;
+	records->number = place.number;
+	// the list, for something the draws kept back don't have
+	const auto list = [&]() -> Commands {
+		if (state->context->pendingCount != 0)
+			FlushDraws(state->context);
+		return recording;
+	};
 	DrawBindings &bound = Bound(state);
 	DrawStats &stats = state->stats;
 	++stats.attempts;
-	const bool fresh = bound.table != pipelines;
+	const bool fresh = bound.table != pipelines, signature = fresh || bound.linked != linked;
 	const auto bindTexture = [&](unsigned i, ViewHandle view) {
-		commands->SetGraphicsRootDescriptorTable(ROOT_TEXTURES + i, GpuDescriptor(device, view));
+		list()->SetGraphicsRootDescriptorTable(ROOT_TEXTURES + i, GpuDescriptor(device, view));
 	};
 	const auto setConstants = [&](uint32_t parameter, D3D12_GPU_VIRTUAL_ADDRESS address) {
 		if (bound.constants[parameter] == address)
 			return;
-		commands->SetGraphicsRootConstantBufferView(parameter, address);
+		list()->SetGraphicsRootConstantBufferView(parameter, address);
 		bound.constants[parameter] = address;
 	};
 	if (fresh)
 	{
-		commands->SetGraphicsRootSignature(layout->handle);
 		bound.table = pipelines;
 		bound.reference = 0;  // a list starts with it at 0
+	}
+	if (signature)
+	{
+		list()->SetGraphicsRootSignature(linked ? layout->records : layout->handle);
+		bound.linked = linked;
+		memset(bound.constants, 0, sizeof(bound.constants));
 		// every parameter something to read, whether or not a shader declares it
-		for (uint32_t i = 0; i < ROOT_TEXTURES; ++i)
+		for (uint32_t i = 0; i < (linked ? static_cast<uint32_t>(RECORD_ALL_TEXTURES) : static_cast<uint32_t>(ROOT_TEXTURES)); ++i)
 			setConstants(i, layout->latch->zeros.address);
+	}
+	if (signature && linked)
+	{
+		recording->SetGraphicsRootDescriptorTable(RECORD_ALL_TEXTURES, device->descriptors[DESCRIPTOR_TEXTURE].gpu);
+		recording->SetGraphicsRootDescriptorTable(RECORD_ALL_SAMPLERS, device->descriptors[DESCRIPTOR_SAMPLER].gpu);
+	}
+	else if (signature)
+	{
 		BindDrawTextures<true>(bound.textures, state->textures, layout->empty, state->pixelShader, bindTexture);
 		for (uint32_t i = 0; i < PIPELINE_SAMPLERS; ++i)
 		{
-			commands->SetGraphicsRootDescriptorTable(ROOT_SAMPLERS + i, GpuDescriptor(device, layout->samplers->unique[state->samplers[i]]));
+			recording->SetGraphicsRootDescriptorTable(ROOT_SAMPLERS + i, GpuDescriptor(device, layout->samplers->unique[state->samplers[i]]));
 			bound.samplers[i] = state->samplers[i];
 		}
 	}
 
 	PipelineDesc desc;
 	memset(&desc, 0, sizeof(desc));
-	desc.vertexId = state->vertexShader->id;
-	desc.pixelId = state->pixelShader != nullptr ? state->pixelShader->id : 0;
+	const uint64_t variant = linked ? static_cast<uint64_t>(MODEL_VARIANT_ID) : 0;
+	desc.vertexId = state->vertexShader->id | variant;
+	desc.pixelId = state->pixelShader != nullptr ? state->pixelShader->id | variant : 0;
 	desc.layoutId = state->vertexLayout->id;
 	desc.topology = topology == D3D_PRIMITIVE_TOPOLOGY_LINELIST || topology == D3D_PRIMITIVE_TOPOLOGY_LINESTRIP ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE
 		: topology == D3D_PRIMITIVE_TOPOLOGY_POINTLIST ? D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT : D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
@@ -399,25 +586,25 @@ Commands BindDraw(PassState *state, PipelineTable *pipelines, DrawTopology topol
 	if (bound.state == nullptr || memcmp(&bound.pipeline, &desc, sizeof(desc)) != 0)
 	{
 		++stats.pipelineLookups;
-		ID3D12PipelineState *const pipeline = GetPipeline(pipelines, &desc, state->vertexShader->module,
-			state->pixelShader != nullptr ? state->pixelShader->module : nullptr, state->vertexLayout);
+		const auto code = [&](const Shader *shader) { return shader == nullptr ? nullptr : linked ? shader->modelModule : shader->module; };
+		ID3D12PipelineState *const pipeline = GetPipeline(pipelines, &desc, code(state->vertexShader), code(state->pixelShader), state->vertexLayout);
 		if (pipeline == nullptr)
 			return nullptr;
 		if (pipeline != bound.state)
-			commands->SetPipelineState(pipeline);
+			list()->SetPipelineState(pipeline);
 		bound.state = pipeline;
 		bound.pipeline = desc;
 	}
 	if (bound.topology != static_cast<uint32_t>(topology))
 	{
-		commands->IASetPrimitiveTopology(topology);
+		list()->IASetPrimitiveTopology(topology);
 		bound.topology = topology;
 	}
 	if (fresh || memcmp(&bound.viewport, &state->viewport, sizeof(bound.viewport)) != 0)
 	{
 		const D3D12_VIEWPORT viewport = {state->viewport.x, state->viewport.y, state->viewport.width, state->viewport.height,
 			state->viewport.minDepth, state->viewport.maxDepth};
-		commands->RSSetViewports(1, &viewport);
+		list()->RSSetViewports(1, &viewport);
 		bound.viewport = state->viewport;
 		++stats.dynamicWrites;
 	}
@@ -425,22 +612,22 @@ Commands BindDraw(PassState *state, PipelineTable *pipelines, DrawTopology topol
 	{
 		const D3D12_RECT scissor = {state->scissor.offset.x, state->scissor.offset.y,
 			state->scissor.offset.x + static_cast<LONG>(state->scissor.extent.width), state->scissor.offset.y + static_cast<LONG>(state->scissor.extent.height)};
-		commands->RSSetScissorRects(1, &scissor);
+		list()->RSSetScissorRects(1, &scissor);
 		bound.scissor = state->scissor;
 		++stats.dynamicWrites;
 	}
 	if (bound.reference != state->stencilRef)
 	{
-		commands->OMSetStencilRef(state->stencilRef);
+		list()->OMSetStencilRef(state->stencilRef);
 		bound.reference = state->stencilRef;
 		++stats.dynamicWrites;
 	}
 
-	for (uint32_t i = 0; i < PIPELINE_CONSTANT_BUFFERS; ++i)
+	for (uint32_t i = 0; i < (linked ? 1u : static_cast<uint32_t>(PIPELINE_CONSTANT_BUFFERS)); ++i)
 	{
-		if (i == 3 && models != nullptr)
+		if (i == 3 && records->models != nullptr)
 		{
-			setConstants(ROOT_MODEL, models->buffer->address + models->offset);
+			setConstants(ROOT_MODEL, AddressOf(*records->models));
 			continue;
 		}
 		auto &constants = state->constants[i];
@@ -462,16 +649,27 @@ Commands BindDraw(PassState *state, PipelineTable *pipelines, DrawTopology topol
 		D3D12_GPU_VIRTUAL_ADDRESS vertex = address;
 		if (state->cameraMode != CAMERA_LATCH_OFF && !LatchedConstants(state, layout->latch, i, address, &vertex))
 			return nullptr;
-		setConstants(ROOT_VERTEX_CONSTANTS + i, vertex);
-		setConstants(ROOT_PIXEL_CONSTANTS + i, address);
+		setConstants((linked ? static_cast<uint32_t>(RECORD_VERTEX_SCENE) : static_cast<uint32_t>(ROOT_VERTEX_CONSTANTS)) + i, vertex);
+		setConstants((linked ? static_cast<uint32_t>(RECORD_PIXEL_SCENE) : static_cast<uint32_t>(ROOT_PIXEL_CONSTANTS)) + i, address);
 	}
-	if (!fresh && state->pixelShader != nullptr)
+	if (linked)
+	{
+		setConstants(RECORD_WINDOW, place.window);
+		if (!bound.recordStream)
+		{
+			const Buffer &rows = layout->recordRows;
+			const D3D12_VERTEX_BUFFER_VIEW view = {rows.address, static_cast<UINT>(rows.size), sizeof(uint32_t)};
+			list()->IASetVertexBuffers(RECORD_STREAM, 1, &view);
+			bound.recordStream = true;
+		}
+	}
+	else if (!signature && state->pixelShader != nullptr)
 	{
 		BindDrawTextures<false>(bound.textures, state->textures, layout->empty, state->pixelShader, bindTexture);
 		for (unsigned changed = ChangedSamplers(bound.samplers, state->samplers); changed; changed &= changed - 1)
 		{
 			const unsigned i = __builtin_ctz(changed);
-			commands->SetGraphicsRootDescriptorTable(ROOT_SAMPLERS + i, GpuDescriptor(device, layout->samplers->unique[state->samplers[i]]));
+			list()->SetGraphicsRootDescriptorTable(ROOT_SAMPLERS + i, GpuDescriptor(device, layout->samplers->unique[state->samplers[i]]));
 			bound.samplers[i] = state->samplers[i];
 		}
 	}
@@ -500,42 +698,50 @@ Commands BindDraw(PassState *state, PipelineTable *pipelines, DrawTopology topol
 		const D3D12_VERTEX_BUFFER_VIEW view = {buffer->buffer.address + offset, static_cast<UINT>(buffer->buffer.size - offset), strides[i]};
 		if (memcmp(&bound.vertices[binding], &view, sizeof(view)) == 0)
 			continue;
-		commands->IASetVertexBuffers(binding, 1, &view);
+		list()->IASetVertexBuffers(binding, 1, &view);
 		bound.vertices[binding] = view;
 		++stats.vertexBinds;
 	}
-	return commands;
+	return recording;
 }
 
 // The index buffer, for a list BindDraw has made ready. The first index in it of what the engine bound.
-uint32_t BindIndices(PassState *state, Commands commands)
+uint32_t BindIndices(PassState *state)
 {
 	const EngineBuffer *buffer = state->indexBuffer;
 	const D3D12_INDEX_BUFFER_VIEW view = {buffer->buffer.address, static_cast<UINT>(buffer->buffer.size), DXGI_FORMAT_R16_UINT};
 	if (state->bound.index != view.BufferLocation)
 	{
-		commands->IASetIndexBuffer(&view);
+		CurrentCommands(state->context)->IASetIndexBuffer(&view);
 		state->bound.index = view.BufferLocation;
 		++state->stats.indexBinds;
 	}
 	return static_cast<uint32_t>((EngineBufferOffset(buffer) + state->indexOffset) / 2);
 }
 
+// Kept back until something else is recorded: a run of these is one command.
+void KeepDraw(PassState *state, const D3D12_DRAW_INDEXED_ARGUMENTS &draw)
+{
+	CommandContext *const context = state->context;
+	if (context->pendingCount == PENDING_DRAWS)
+		FlushDraws(context);
+	state->stats.runs += context->pendingCount == 0;
+	context->pending[context->pendingCount++] = draw;
+	++state->draws;
+}
+
 }  // namespace
 
 void DrawIndexed(PassState *state, PipelineTable *pipelines, uint32_t indexCount, uint32_t firstIndex, int32_t baseVertex)
 {
-	const Commands commands = state->vertexShader != nullptr && state->vertexLayout != nullptr && state->indexBuffer != nullptr
-		? BindDraw(state, pipelines, TOPOLOGY_TRIANGLE_LIST, nullptr, &baseVertex) : nullptr;
-	if (commands == nullptr)
+	DrawRecords records = {nullptr, 1, false, 0};
+	if (state->vertexShader == nullptr || state->vertexLayout == nullptr || state->indexBuffer == nullptr ||
+	    BindDraw(state, pipelines, TOPOLOGY_TRIANGLE_LIST, &records, &baseVertex) == nullptr)
 	{
 		++state->skippedDraws;
 		return;
 	}
-	firstIndex += BindIndices(state, commands);
-	commands->DrawIndexedInstanced(indexCount, 1, firstIndex, baseVertex, 0);
-	++state->draws;
-	++state->stats.runs;
+	KeepDraw(state, {indexCount, 1, firstIndex + BindIndices(state), baseVertex, records.number});
 }
 
 bool AllocateModels(CommandContext *context, uint32_t count, Constants *records)
@@ -543,18 +749,25 @@ bool AllocateModels(CommandContext *context, uint32_t count, Constants *records)
 	return AllocateConstants(context, count * MODEL_RECORD, records);
 }
 
-// Everything is bound once, and then only cb3 moves from one model's record to the next: a root constant buffer is an
-// address in the command list, so this needs neither the instanced shaders of the Vulkan renderer nor their limits (any
-// shader does, and the pixel shader sees each model's own record).
+// With links in the records (P0234) the batch is an instance of the mesh for each. Without, everything is bound once, and then only
+// cb3 moves from one model's record to the next.
 bool DrawModelBatch(PassState *state, PipelineTable *pipelines, uint32_t indexCount, uint32_t firstIndex, int32_t baseVertex,
-	const Constants &records, uint32_t count, bool lit)
+	const Constants &models, uint32_t count, bool lit)
 {
-	if (count < 2 || records.buffer == nullptr || !CanInstanceModels(state, lit) || state->vertexLayout == nullptr || state->indexBuffer == nullptr)
+	if (count < 1 || count > MODEL_BATCH || models.buffer == nullptr || !CanInstanceModels(state, lit) || state->vertexLayout == nullptr || state->indexBuffer == nullptr)
 		return false;
-	const Commands commands = BindDraw(state, pipelines, TOPOLOGY_TRIANGLE_LIST, &records, &baseVertex);
-	if (commands == nullptr)
+	DrawRecords records = {&models, count, false, 0};
+	if (BindDraw(state, pipelines, TOPOLOGY_TRIANGLE_LIST, &records, &baseVertex) == nullptr)
 		return false;
-	firstIndex += BindIndices(state, commands);
+	firstIndex += BindIndices(state);
+	++state->stats.modelBatches;
+	state->stats.batchedModels += count;
+	if (records.linked)
+	{
+		KeepDraw(state, {indexCount, count, firstIndex, baseVertex, records.number});
+		return true;
+	}
+	const Commands commands = CurrentCommands(state->context);
 	D3D12_GPU_VIRTUAL_ADDRESS address = state->bound.constants[ROOT_MODEL];
 	commands->DrawIndexedInstanced(indexCount, 1, firstIndex, baseVertex, 0);
 	for (uint32_t i = 1; i < count; ++i)
@@ -566,20 +779,18 @@ bool DrawModelBatch(PassState *state, PipelineTable *pipelines, uint32_t indexCo
 	state->bound.constants[ROOT_MODEL] = address;
 	state->draws += count;
 	state->stats.runs += count;
-	++state->stats.modelBatches;
-	state->stats.batchedModels += count;
 	return true;
 }
 
 void Draw(PassState *state, PipelineTable *pipelines, DrawTopology topology, uint32_t vertexCount, uint32_t firstVertex)
 {
-	const Commands commands = state->vertexShader != nullptr && state->vertexLayout != nullptr ? BindDraw(state, pipelines, topology) : nullptr;
-	if (commands == nullptr)
+	DrawRecords records = {nullptr, 1, false, 0};
+	if (state->vertexShader == nullptr || state->vertexLayout == nullptr || BindDraw(state, pipelines, topology, &records) == nullptr)
 	{
 		++state->skippedDraws;
 		return;
 	}
-	commands->DrawInstanced(vertexCount, 1, firstVertex, 0);
+	CurrentCommands(state->context)->DrawInstanced(vertexCount, 1, firstVertex, records.number);
 	++state->draws;
 	++state->stats.runs;
 }
@@ -593,7 +804,7 @@ void CopyStagingToImage(PassState *state, StagingTexture *source, Image *destina
 	const uint32_t depth = owner->desc.type == IMAGE_3D ? owner->desc.depth : 1;
 	if (owner->desc.width != source->width || owner->desc.height != source->height || depth != source->depth || owner->info.depth)
 		return;
-	Barriers barriers;
+	Barriers barriers = {};
 	barriers.commands = commands;
 	barriers.count = 0;
 	CopyMove(state, &barriers, owner, 0, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -623,7 +834,7 @@ void CopyImageToStaging(PassState *state, StagingTexture *destination, Image *so
 	if (from->desc.width != destination->width || from->desc.height != destination->height || from->desc.samples != 1 || from->info.depth ||
 	    from->info.bytesPerBlock * destination->width > destination->rowPitch)
 		return;
-	Barriers barriers;
+	Barriers barriers = {};
 	barriers.commands = commands;
 	barriers.count = 0;
 	CopyMove(state, &barriers, from, 0, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -643,7 +854,7 @@ void CopyImage(PassState *state, Image *destination, Image *source)
 	if (to == from || to->desc.width != from->desc.width || to->desc.height != from->desc.height || to->desc.depth != from->desc.depth ||
 	    to->desc.mips != from->desc.mips || to->desc.samples != from->desc.samples || to->layers != from->layers || to->aspect != from->aspect)
 		return;
-	Barriers barriers;
+	Barriers barriers = {};
 	barriers.commands = commands;
 	barriers.count = 0;
 	for (uint32_t mip = 0; mip < to->desc.mips; ++mip)
@@ -669,7 +880,7 @@ void CopyFirstMip(PassState *state, Image *destination, Image *source)
 	Image *const to = Owner(destination), *const from = Owner(source);
 	if (to == from || to->desc.samples != from->desc.samples || to->aspect != from->aspect || to->layers != from->layers)
 		return;
-	Barriers barriers;
+	Barriers barriers = {};
 	barriers.commands = commands;
 	barriers.count = 0;
 	CopyMove(state, &barriers, from, 0, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -697,7 +908,7 @@ void ResolveImage(PassState *state, Image *destination, Image *source)
 	if (from->desc.samples <= 1 || to->desc.samples != 1 || to->desc.width != from->desc.width || to->desc.height != from->desc.height ||
 	    from->info.depth || to->info.depth)
 		return;
-	Barriers barriers;
+	Barriers barriers = {};
 	barriers.commands = commands;
 	barriers.count = 0;
 	CopyMove(state, &barriers, from, 0, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
@@ -725,7 +936,7 @@ void CopyBackBuffer(PassState *state, Image *destination)
 	turn.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 	turn.Transition = {back, 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
 	commands->ResourceBarrier(1, &turn);
-	Barriers barriers;
+	Barriers barriers = {};
 	barriers.commands = commands;
 	barriers.count = 0;
 	CopyMove(state, &barriers, to, 0, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -796,7 +1007,7 @@ void GenerateMips(PassState *state, Image *view)
 	commands->SetPipelineState(pipeline);
 	commands->SetGraphicsRootDescriptorTable(ROOT_SAMPLERS, GpuDescriptor(device, mips.sampler));
 	commands->IASetPrimitiveTopology(TOPOLOGY_TRIANGLE_LIST);
-	Barriers barriers;
+	Barriers barriers = {};
 	barriers.commands = commands;
 	barriers.count = 0;
 	for (uint32_t mip = first + 1; mip < last && mip < IMAGE_MAX_MIPS; ++mip)
@@ -857,8 +1068,8 @@ void ExecuteCommandList(PassState *immediate, PassState *worker)
 {
 	if (!Recording(immediate) || worker == nullptr || !worker->finished)
 		return;
-	Barriers barriers;
-	barriers.commands = immediate->context->current;
+	Barriers barriers = {};
+	barriers.commands = CurrentCommands(immediate->context);
 	barriers.count = 0;
 	for (uint32_t i = 0; i < worker->localCount; ++i)
 	{
