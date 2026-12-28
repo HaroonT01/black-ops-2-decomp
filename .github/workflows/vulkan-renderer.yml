@@ -175,7 +175,7 @@ jobs:
       - name: Campaign SIMD against the Store executable (baseline ISA for the emulator)
         run: |
           python tools/build_recon.py --build t6sp_msstore --enhanced --vulkan
-          for patch in P0069 P0070 P0072 P0074 P0198 P0202 P0203 P0205 P0208 P0209 P0210 P0211 P0223; do
+          for patch in P0069 P0070 P0072 P0074 P0198 P0202 P0203 P0205 P0208 P0209 P0210 P0211 P0221 P0223; do
             python tests/enhanced/run.py --build t6sp_msstore --vulkan -k "$patch"
           done
       - name: The campaign's runtime package (Windows x64), which fails on code the campaign's exe has otherwise

@@ -1,5 +1,5 @@
-// The game's sound on its way out (P0201). The game mixes everything itself, on a thread of its own, into blocks of 256
-// frames of 5.1 sound at 48 kHz. sound_queue.cpp takes them and turns them into what the device plays;
+// The game's sound on its way out (P0201). The game mixes everything itself, on a thread of its own, into blocks of 64
+// frames of 5.1 sound at 48 kHz (sd_mix_thread.cpp; the original's had 256). sound_queue.cpp takes them and turns them into what the device plays;
 // sound_wasapi.cpp has the device and its thread; sd_output.cpp is what the game sees of it.
 #pragma once
 #include "enhanced/audio_format.h"
@@ -8,9 +8,9 @@ enum
 {
 	SOUND_RATE = 48000,
 	SOUND_CHANNELS = 6,  // front left, front right, center, bass, back left, back right
-	SOUND_BLOCK = 256,   // frames
+	SOUND_BLOCK = 64,    // frames: 1.3 ms
 	SOUND_BLOCKS_LEAST = 2,
-	SOUND_BLOCKS_MOST = 6,  // the original's
+	SOUND_BLOCKS_MOST = 24,  // 32 ms, the original's 6 of 256 frames
 	SOUND_DEVICE_ID = 256,  // characters
 };
 

@@ -18,7 +18,7 @@ runs:
       run: |
         set -euo pipefail
         codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
-        curl -fsSL --retry 8 --retry-all-errors https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.asc
+        curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.asc
         fingerprint="$(gpg --show-keys --with-colons /tmp/llvm.asc | awk -F: '$1 == "fpr" {print $10; exit}')"
         if [ "$fingerprint" != "$LLVM_KEY_FINGERPRINT" ]; then
           echo "::error::apt.llvm.org's key is $fingerprint, not LLVM's published $LLVM_KEY_FINGERPRINT"

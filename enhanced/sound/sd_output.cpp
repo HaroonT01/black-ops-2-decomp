@@ -1,7 +1,6 @@
 // sound/sd_output_xa2.cpp, enhanced (P0201): the game's sound goes to Windows through WASAPI instead of XAudio2.
 //
-// XAudio2 only ever carried finished sound here: the game's own thread (Store MP 140565AC0) mixes blocks of 5.1 sound
-// and gives them to one source voice. SD_OutputInit makes that voice, at the start and whenever the sound restarts
+// XAudio2 only ever carried finished sound here: the game's own thread (sd_mix_thread.cpp) mixes blocks of 5.1 sound. SD_OutputInit makes that voice, at the start and whenever the sound restarts
 // (SND_RestartDriver, snd_restart). Here it makes objects of ours in its place, and lists the devices for the sound
 // options. Everything else stays the exe's: it mixes, counts the blocks that wait in g_sd_buffersFlying, sleeps on
 // g_sd_bufferReadyEvent while there are six, and takes the objects down again.
