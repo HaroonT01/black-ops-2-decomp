@@ -499,8 +499,8 @@ HRESULT R_CreateDeviceInternal(HWND hwnd, int, DXGI_SWAP_CHAIN_DESC *swapChainDe
 	r_gpuSkinning = _Dvar_RegisterBool("r_gpuSkinning", true, 0, "Bend animated models on the graphics card (Vulkan and Direct3D 12)");
 	r_vkModelInstancing = _Dvar_RegisterBool("r_vkModelInstancing", true, 0, "Draw runs of the same static model as one batch (Vulkan and Direct3D 12)");
 #ifndef T6_D3D12
-	r_vkTest = _Dvar_RegisterInt("r_vkTest", 0, 0, 15, 1, "Finds what a graphics card draws wrong (add them up): 1 targets uncompressed (at the next start), 2 "
-	                             "wait for the card every frame, 4 wait everywhere, 8 clear late");
+	r_vkTest = _Dvar_RegisterInt("r_vkTest", 0, 0, 255, 1, "Finds what a graphics card draws wrong (add them up): 1 targets uncompressed (at the next start), 2 "
+	                             "wait for the card every frame, 4 wait everywhere (16 color targets, 32 depth, 64 into targets, 128 buffers), 8 clear late");
 	r_vkAllResources = _Dvar_RegisterBool("r_vkAllResources", true, 0, "Shaders reach every texture and material value themselves, so draws with different ones are one command (Vulkan)");
 #endif
 	// registered as the Direct3D build does, but off by default: the Vulkan renderer compiles every pipeline at load,

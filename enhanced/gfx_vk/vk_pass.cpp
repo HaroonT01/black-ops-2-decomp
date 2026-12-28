@@ -152,6 +152,18 @@ void Record(PassState *state, Barriers *barriers)
 	dependency.imageMemoryBarrierCount = barriers->count;
 	dependency.pImageMemoryBarriers = barriers->items;
 	VkMemoryBarrier2 all = {};
+	const uint32_t test = context->device->test;
+	for (uint32_t i = 0; i < barriers->count && (test & (TEST_WIDE_COLOR | TEST_WIDE_DEPTH | TEST_WIDE_INTO)) != 0; ++i)
+	{
+		VkImageMemoryBarrier2 &item = barriers->items[i];
+		const bool into = item.newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL || item.newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		const uint32_t kind = into ? TEST_WIDE_INTO : item.oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ? TEST_WIDE_COLOR
+			: item.oldLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ? TEST_WIDE_DEPTH : TEST_WIDE_INTO;
+		if ((test & kind) == 0)
+			continue;
+		item.srcStageMask = item.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+		item.srcAccessMask = item.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+	}
 	if (context->device->test & TEST_FULL_BARRIERS)
 	{
 		all.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;

@@ -20,6 +20,11 @@ void Barrier(const Device *device, VkCommandBuffer commands, const Buffer *buffe
 	barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	barrier.buffer = buffer->handle;
 	barrier.size = VK_WHOLE_SIZE;
+	if (device->test & TEST_WIDE_BUFFERS)
+	{
+		barrier.srcStageMask = barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+		barrier.srcAccessMask = barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+	}
 	VkDependencyInfo dependency = {};
 	dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
 	dependency.bufferMemoryBarrierCount = 1;

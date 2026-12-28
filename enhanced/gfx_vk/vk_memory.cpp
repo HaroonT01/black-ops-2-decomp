@@ -184,7 +184,22 @@ bool Allocate(Allocator *allocator, uint32_t type, DeviceSize size, DeviceSize a
 void Free(Allocator *allocator, Allocation *allocation)
 {
 	if (allocation->range == MEMORY_NO_RANGE)
+	{
+#ifdef T6_VULKAN
+		if (allocation->memory != VK_NULL_HANDLE)  // an image's own (AllocateDedicated)
+		{
+			const Lock lock(&allocator->lock);
+			FreeMemoryBlock(allocator->device, allocation->memory);
+			--allocator->stats.allocations;
+			--allocator->stats.blocks;
+			allocator->stats.used -= allocation->size;
+			allocator->stats.reserved -= allocation->size;
+			*allocation = {};
+			allocation->range = MEMORY_NO_RANGE;
+		}
+#endif
 		return;
+	}
 	const Lock lock(&allocator->lock);
 	uint32_t index = allocation->range;
 	MemoryRange *range = &allocator->ranges[index];

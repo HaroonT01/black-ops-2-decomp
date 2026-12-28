@@ -93,7 +93,7 @@ constexpr AspectFlags ASPECT_COLOR = VK_IMAGE_ASPECT_COLOR_BIT, ASPECT_DEPTH = V
 	X(UnmapMemory) \
 	X(CreateImage) \
 	X(DestroyImage) \
-	X(GetImageMemoryRequirements) \
+	X(GetImageMemoryRequirements2) \
 	X(BindImageMemory) \
 	X(CmdCopyBufferToImage) \
 	X(CmdCopyImage) \
@@ -287,6 +287,11 @@ enum DeviceTest : uint32_t
 	TEST_WAIT = 2,           // the GPU done with each frame before the next is begun
 	TEST_FULL_BARRIERS = 4,  // every barrier waits for everything
 	TEST_LATE_CLEARS = 8,    // a pass clears its targets inside itself, not as it loads them
+	// parts of 4: these barriers alone wait for every stage and access
+	TEST_WIDE_COLOR = 16,    // a colour target's, to be read or copied
+	TEST_WIDE_DEPTH = 32,    // a depth target's, to be read or copied
+	TEST_WIDE_INTO = 64,     // those into a pass's targets, and around copies
+	TEST_WIDE_BUFFERS = 128, // those of the skinned vertices and the late camera
 };
 
 enum FrameStatus : uint32_t

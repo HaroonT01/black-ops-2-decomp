@@ -66,7 +66,7 @@ indexing keeps P0226's way. Not measured on a graphics card yet.
 
 `r_vkTest` finds what a graphics card draws wrong in Vulkan (P0233). Add the numbers up: 1 leaves the picture's targets
 uncompressed (chosen when the game starts), 2 waits for the graphics card after every submission, 4 puts a full barrier
-before every pass, 8 clears targets with a draw instead of when the pass begins. 0, the default, is off.
+before every pass (its parts alone: 16 colour targets, 32 depth targets, 64 into targets and copies, 128 buffers), 8 clears targets with a draw instead of when the pass begins. 0, the default, is off.
 
 **P0228, Vulkan on Intel, and a renderer that stops** (`enhanced/gfx_vk/vk_context.cpp`, `vk_draw.cpp`, `vk_device.cpp`,
 `rb_backend.cpp`, `enhanced/qcommon/renderer_choice.cpp`). On an Intel Arc laptop (Windows driver 101.9261) the device was

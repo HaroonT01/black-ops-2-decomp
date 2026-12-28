@@ -1161,5 +1161,32 @@ bool Allocate(Allocator *allocator, const VkMemoryRequirements *requirements, Vk
 	return false;
 }
 
+bool AllocateDedicated(Allocator *allocator, const VkMemoryRequirements *requirements, VkImage image, Allocation *allocation)
+{
+	*allocation = {};
+	allocation->range = MEMORY_NO_RANGE;
+	Device *const device = allocator->device;
+	VkMemoryDedicatedAllocateInfo dedicated = {};
+	dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+	dedicated.image = image;
+	VkMemoryAllocateInfo info = {};
+	info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+	info.pNext = &dedicated;
+	info.allocationSize = requirements->size;
+	info.memoryTypeIndex = FindMemoryType(device, requirements->memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+	if (info.memoryTypeIndex == UINT32_MAX || device->vk.AllocateMemory(device->handle, &info, nullptr, &allocation->memory) != VK_SUCCESS)
+	{
+		allocation->memory = VK_NULL_HANDLE;
+		return false;
+	}
+	allocation->size = requirements->size;
+	const Lock lock(&allocator->lock);
+	++allocator->stats.allocations;
+	++allocator->stats.blocks;
+	allocator->stats.used += allocation->size;
+	allocator->stats.reserved += allocation->size;
+	return true;
+}
+
 }  // namespace gfx
 #endif  // T6_VULKAN

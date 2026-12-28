@@ -74,6 +74,8 @@ bool Allocate(Allocator *allocator, uint32_t type, DeviceSize size, DeviceSize a
 #ifdef T6_VULKAN
 // The same for `requirements`, in a type with all of `flags`. False also when the device has no such type.
 bool Allocate(Allocator *allocator, const VkMemoryRequirements *requirements, VkMemoryPropertyFlags flags, Allocation *allocation);
+// Device memory of the image's own, which the driver is told about (P0235). Freed like any other.
+bool AllocateDedicated(Allocator *allocator, const VkMemoryRequirements *requirements, VkImage image, Allocation *allocation);
 #endif
 void Free(Allocator *allocator, Allocation *allocation);
 
