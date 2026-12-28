@@ -16,8 +16,8 @@ enum
 {
 	FRAMES = 16 * SOUND_BLOCK,  // room for what waits, what the filter still needs, and to spare
 	ROOM = FRAMES - 2 * SOUND_BLOCK,
-	RAMP = 128,         // frames over which sound comes back after a gap
-	HITCH = 2400,       // frames, 50 ms: a longer gap is the game standing still, which no queue would have helped
+	RAMP = 128,         // 48 kHz frames over which sound comes back after a gap
+	HITCH_MS = 50,      // a longer gap is the game standing still, which no queue would have helped
 	OUT_CHANNELS = 32,
 };
 
@@ -30,6 +30,9 @@ double s_step;  // 48 kHz frames to one of the device's
 SincFilter s_filter;
 int s_blocks = SOUND_BLOCKS_LEAST;  // how many may wait
 int s_gap;       // frames since the mixer was late; -1: there was no sound before it
+int s_hitch;     // HITCH_MS in the device's frames, as s_gap counts
+float s_rise;    // what s_level gains with each of the device's frames
+float s_fade;    // what is left of the last sound after each of them in a gap
 float s_level;   // 0 after a gap, 1 when the sound is all back
 float s_last[SOUND_CHANNELS];
 float s_gains[OUT_CHANNELS][SOUND_CHANNELS];
@@ -177,7 +180,7 @@ inline void PutPCMFrame(unsigned char *dst, __m256 mixed, int channels)
 // The mixer is back after a gap
 void EndGap()
 {
-	if (s_gap > 0 && s_gap < HITCH && s_blocks < SOUND_BLOCKS_MOST)
+	if (s_gap > 0 && s_gap < s_hitch && s_blocks < SOUND_BLOCKS_MOST)
 	{
 		++s_blocks;
 		SoundOutput_GiveBack(1);
@@ -214,6 +217,9 @@ void SoundQueue_Open(const AudioDevice *device)
 	s_step = static_cast<double>(SOUND_RATE) / device->rate;
 	s_fraction = 0.0;
 	s_gap = -1;
+	s_hitch = device->rate / 1000 * HITCH_MS;
+	s_rise = static_cast<float>(s_step / RAMP);
+	s_fade = static_cast<float>(1.0 - 0.04 * (s_step < 6.0 ? s_step : 6.0));
 	s_level = 0.0f;
 	if (s_blocks != SOUND_BLOCKS_LEAST)  // another device, another try
 		SoundOutput_GiveBack(SOUND_BLOCKS_LEAST - s_blocks);
@@ -253,7 +259,7 @@ void SoundQueue_Render(void *out, int frames, int missing, const AudioDevice *de
 			Next(frame);
 			if (s_level < 1.0f)
 			{
-				s_level = s_level + 1.0f / RAMP > 1.0f ? 1.0f : s_level + 1.0f / RAMP;
+				s_level = s_level + s_rise > 1.0f ? 1.0f : s_level + s_rise;
 				for (float &value : frame)
 					value *= s_level;
 			}
@@ -262,9 +268,9 @@ void SoundQueue_Render(void *out, int frames, int missing, const AudioDevice *de
 		else  // the last sound dies away rather than breaking off
 		{
 			for (int channel = 0; channel < SOUND_CHANNELS; ++channel)
-				frame[channel] = s_last[channel] = fabsf(s_last[channel]) < 1e-5f ? 0.0f : s_last[channel] * 0.96f;
+				frame[channel] = s_last[channel] = fabsf(s_last[channel]) < 1e-5f ? 0.0f : s_last[channel] * s_fade;
 			s_level = 0.0f;
-			if (s_gap >= 0 && s_gap < HITCH)
+			if (s_gap >= 0 && s_gap < s_hitch)
 				++s_gap;
 		}
 #ifdef __AVX2__

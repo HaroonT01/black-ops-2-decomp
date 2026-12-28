@@ -191,7 +191,7 @@ def check_shortest_period(ctx):
 
 
 def check_other_formats(ctx):
-    for rate, channels, bits, is_float in ((44100, 2, 32, 1), (96000, 8, 24, 0), (192000, 1, 16, 0), (48000, 6, 32, 0)):
+    for rate, channels, bits, is_float in ((44100, 2, 32, 1), (96000, 8, 24, 0), (192000, 1, 16, 0), (768000, 2, 32, 1), (48000, 6, 32, 0)):
         got, _ = run(ctx, [READY] * 3 + [STOP], rate=rate, channels=channels, bits=bits, isFloat=is_float)
         assert got["opened"] == 1 and got["frames"] == 5 * 128, got
     got, waits = run(ctx, [STOP], bits=8, isFloat=0)  # none of ours: no sound, and it asks again later

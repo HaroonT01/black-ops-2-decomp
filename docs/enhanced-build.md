@@ -372,6 +372,10 @@ used XAudio2 only to carry the result to Windows. The enhanced build opens the d
   The options list devices plugged in since the start after the sound restarts.
 - **The same sound.** 48 kHz devices with six channels get the mixer's samples untouched. On stereo and other speakers the
   channels are shared out as XAudio2 did it (its own table), so the balance and loudness should stay as they were.
+- **Other rates.** Windows' short periods are only for sound at the rate the device is set to, so the device is opened at
+  its own, up to 1536 kHz, and the finished 48 kHz mix is converted as it goes in. That adds 0.7 ms, and at 192 kHz takes
+  about 1 percent of a core; what the conversion adds is 116 dB below the sound or less. How short the period is at each
+  rate is up to the driver.
 
 `sd_xa2_device_guid` and `sd_xa2_device_name` keep their names and meaning, so a config's chosen device still counts.
 
