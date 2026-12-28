@@ -42,6 +42,11 @@ outside a game at most every 16 ms in the menus (62.5 fps) and every 33 ms while
 on the performance counter like the gameplay cap: `com_menuMaxFps` and `com_loadingMaxFps`, both 240 by default (the
 original's 62.5 and 30), 0 to 1000; 0 is no cap of its own (`com_maxfps` only). In a game nothing changes.
 
+**P0224, models keep their detail (B1359)** (`enhanced/gfx_d3d/r_model_lod.cpp`, every renderer). The original swaps a
+model for a simpler version, and stops drawing a prop, at a distance that follows the field of view but not the screen: the
+distances are for 720 lines, and the wider view of `cg_fovScale` brings them closer. Now a model changes when it is as small
+in pixels as it was then, and `r_lodDistance` (2 by default, 0.5 to 8, kept in `t6_enhanced.cfg`) moves that further out.
+
 **P0192, the field of view scale stays** (`enhanced/cgame_mp/cg_dual_play.cpp`). The original put `cg_fovScale` back to 1,
 and the grenade icons' sizes to their defaults, every time the client game started (B0409), so the scale set in the menu
 was lost and the enhanced default (P0018) never seen. Now only the two-players-on-one-screen picture changes them, while

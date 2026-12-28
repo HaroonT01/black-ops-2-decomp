@@ -21073,3 +21073,14 @@ t6zm_msstore	140775B70	function	Store_SkinXSurfaceWeight	Store_SkinXSurfaceWeigh
 t6zm_msstore	140775D70	function	Store_SkinXSurfaceRigid	Store_SkinXSurfaceRigid	gfx_d3d/r_model_skin.cpp	callee	server R_SkinXSurfaceRigid 00AA9650: called by R_SkinXModelCmd 140776AF0 for a surface without flag 0x80; a bone for each vertex list	high
 t6sp_msstore	14061DC90	function	Store_SkinXSurfaceWeight	Store_SkinXSurfaceWeight	gfx_d3d/r_model_skin.cpp	callee	server R_SkinXSurfaceWeight 00AAB460: called by R_SkinXModelCmd 14061EC10 for a surface with flag 0x80; the four weight groups in order, then R_Tension	high
 t6sp_msstore	14061DE90	function	Store_SkinXSurfaceRigid	Store_SkinXSurfaceRigid	gfx_d3d/r_model_skin.cpp	callee	server R_SkinXSurfaceRigid 00AA9650: called by R_SkinXModelCmd 14061EC10 for a surface without flag 0x80; a bone for each vertex list	high
+t6mp_msstore	14266D4B0	data	store_r_lockPvsInCode	store_r_lockPvsInCode	gfx_d3d/r_dvars.cpp	caller	server r_lockPvsInCode: R_UpdateLodParms takes the locked view's origin when it is set	high
+t6mp_msstore	1443C98E0	data	store_lockPvsOrigin	store_lockPvsOrigin	gfx_d3d/r_scene.cpp	caller	name made up: server lockPvsViewParms.origin, read by R_UpdateLodParms	high
+t6zm_msstore	1443C7960	data	store_lockPvsOrigin	store_lockPvsOrigin	gfx_d3d/r_scene.cpp	caller	name made up: server lockPvsViewParms.origin, read by R_UpdateLodParms	high
+t6sp_msstore	144067B90	data	store_lockPvsOrigin	store_lockPvsOrigin	gfx_d3d/r_scene.cpp	caller	name made up: server lockPvsViewParms.origin, read by R_UpdateLodParms	high
+t6mp_msstore	1427E6E40	data	store_r_lodBiasRigid	store_r_lodBiasRigid	gfx_d3d/r_dvars.cpp	caller	the dvar r_lodBiasRigid, read by R_UpdateLodParms	high
+t6mp_msstore	1427E7258	data	store_r_lodScaleRigid	store_r_lodScaleRigid	gfx_d3d/r_dvars.cpp	caller	the dvar r_lodScaleRigid, read by R_UpdateLodParms	high
+t6mp_msstore	1427E6D98	data	store_r_lodBiasSkinned	store_r_lodBiasSkinned	gfx_d3d/r_dvars.cpp	caller	the dvar r_lodBiasSkinned, read by R_UpdateLodParms	high
+t6mp_msstore	1427E6D10	data	store_r_lodScaleSkinned	store_r_lodScaleSkinned	gfx_d3d/r_dvars.cpp	caller	the dvar r_lodScaleSkinned, read by R_UpdateLodParms	high
+t6mp_msstore	14070D670	function	Store_UpdateLodParms	Store_UpdateLodParms	gfx_d3d/r_scene.cpp	callee	server R_UpdateLodParms 00A1DE30: the same steps, with the view's field of view over 1/2.118673 as the scale	high
+t6zm_msstore	14070B220	function	Store_UpdateLodParms	Store_UpdateLodParms	gfx_d3d/r_scene.cpp	callee	server R_UpdateLodParms 00A1DE30: the same steps, with the view's field of view over 1/2.118673 as the scale	high
+t6sp_msstore	1405AB8B0	function	Store_UpdateLodParms	Store_UpdateLodParms	gfx_d3d/r_scene.cpp	callee	server R_UpdateLodParms 00A1DE30: the same steps, with the view's field of view over 1/2.118673 as the scale	high

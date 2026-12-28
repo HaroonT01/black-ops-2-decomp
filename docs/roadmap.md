@@ -184,7 +184,8 @@ streaming budgets.
 - **A renderer for today's graphics cards** (Vulkan and Direct3D 12; Direct3D 11 stays as it is):
   - GPU time by part of the frame: done (P0222).
   - Animated models bent by the GPU: done (P0223, docs/gpu-skinning.md).
-  - Next: models and props that change by their size on the screen, with fades, and textures kept loaded, against pop-in;
+  - Models and props that keep their detail by their size on the screen: done (P0224, `r_lodDistance`).
+  - Next: fades between a model's versions, and textures kept loaded, against what pop-in is left;
     then the GPU choosing what to draw, in big batches; then the post effects in compute, overlapping the frame's other work.
 - **Optimisations** from profiling and the bug ledger's `performance` rows.
 
