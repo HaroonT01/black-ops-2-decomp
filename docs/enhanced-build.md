@@ -359,7 +359,8 @@ to WASAPI since Vista with a buffer of its own in between. The enhanced build op
 `IAudioClient3` and the shortest period the driver has (often 2.67 ms), or `IAudioClient`'s usual 10 ms where there is
 none. Playback and the microphone have a thread each, so a slow frame no longer interrupts a voice. Changing the default
 device, unplugging one and plugging in a microphone later all work without restarting the sound. The 80 ms that wait
-before a voice starts (P0103) are there for the network and stay.
+before a voice starts (P0103) are there for the network and stay. The voices are converted to the device's own rate, and
+the microphone's to 48 kHz, with AVX2: about 1 percent of a core at 192 kHz with five players talking.
 
 **P0201, the game's sound goes through WASAPI (all three games).** The game mixes its own sound, in 5.1 at 48 kHz, and
 used XAudio2 only to carry the result to Windows. The enhanced build opens the device itself, as for voice.

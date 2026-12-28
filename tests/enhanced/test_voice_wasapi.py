@@ -8,7 +8,11 @@ shortest period can't be had, and when the device goes away; that no more than t
 every interface and block of memory is given back, whatever happened.
 """
 import math
+import os
 import struct
+import subprocess
+import tempfile
+from pathlib import Path
 
 import unicorn.x86_const as X
 import x64_driver
@@ -229,5 +233,24 @@ def check_microphone(ctx):
     assert got["usualOpens"] == 1 and got["recordingBuffer"] == 1000000 and got["captured"] == 640, got
 
 
-CHECKS = [check_shortest_period, check_other_formats, check_locked_to_another_period, check_without_a_short_period,
-          check_device_that_goes, check_microphone]
+def check_native_mixer(ctx):
+    """The packaged AVX2 mixer (which the emulator can't run) sounds as the plain one does."""
+    if ctx.build != BUILDS[0]:
+        return
+    root = Path(__file__).resolve().parents[2]
+    flags = [os.environ.get("CXX", "clang++"), "-std=c++17", "-O2", "-DT6_STORE", "-ffp-contract=off",
+             "-fno-strict-aliasing", "-I", root, "-I", root / "enhanced/include"]
+    with tempfile.TemporaryDirectory() as tmp:
+        obj, exe = Path(tmp) / "mixer.o", Path(tmp) / "mixer"
+        subprocess.run([*flags, "-mavx2", "-mno-fma", "-c", root / "enhanced/groupvoice/voice_mixer.cpp", "-o", obj],
+                       check=True)
+        subprocess.run([*flags, "-mno-avx", root / "tests/enhanced/voice_mixer_host.cpp", obj, "-o", exe], check=True)
+        result = subprocess.run([exe])
+        if result.returncode == 77:
+            print("Skipping native voice comparison on a host without AVX2")
+        else:
+            result.check_returncode()
+
+
+CHECKS = [check_native_mixer, check_shortest_period, check_other_formats, check_locked_to_another_period,
+          check_without_a_short_period, check_device_that_goes, check_microphone]
