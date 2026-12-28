@@ -27,7 +27,7 @@ enum ContextKind : uint32_t
 	CONTEXT_DEFERRED,   // secondary command buffers: a worker, executed by the immediate context
 };
 
-enum : uint32_t { RING_MAX_BUFFERS = 8, CONTEXT_MAX_COLOR_TARGETS = 8 };
+enum : uint32_t { RING_MAX_BUFFERS = 8, CONTEXT_MAX_COLOR_TARGETS = 8, CONTEXT_MAX_RECORDINGS = 16 };
 
 struct ConstantRing
 {
@@ -35,6 +35,15 @@ struct ConstantRing
 	uint32_t count;      // buffers made so far for the slot
 	uint32_t current;    // the one being filled
 	VkDeviceSize used;   // bytes taken from it
+};
+
+// Descriptor sets for one recording: each written once, given out from pools that are reset when the slot is recorded again.
+// (Not pushed descriptors: Intel's Windows driver 101.9261 loses some of what is pushed; P0228.)
+enum : uint32_t { SET_MAX_POOLS = 8, SET_FIRST_POOL = 512 };
+struct SetPools
+{
+	VkDescriptorPool pools[SET_MAX_POOLS];  // each twice the size of the one before
+	uint32_t count, current, used;
 };
 
 // The attachments of the pass a deferred context draws into (the secondary command buffer inherits it).
@@ -59,8 +68,14 @@ struct CommandContext
 	VkDeviceSize ringSize;       // the first ring buffer's size
 	VkDeviceSize alignment;      // of what is taken from a ring: a uniform or a storage buffer's
 	VkCommandPool pools[FRAME_SLOTS];
-	VkCommandBuffer commands[FRAME_SLOTS];
+	VkCommandBuffer commands[FRAME_SLOTS];  // the one being recorded, or recorded last
+	// A worker's may be begun again in the frame: what it recorded before has yet to run, so it goes on in another command
+	// buffer, the ring and the sets where they were.
+	VkCommandBuffer made[FRAME_SLOTS][CONTEXT_MAX_RECORDINGS];
+	uint32_t madeCount[FRAME_SLOTS], recordings;
+	uint32_t frame;              // the frame it last recorded in
 	ConstantRing rings[FRAME_SLOTS];
+	SetPools sets[FRAME_SLOTS];
 	uint32_t slot;               // the slot being recorded
 	uint32_t epoch;              // recordings begun: what was allocated from the ring in an earlier one may be gone
 	bool recording;
@@ -103,6 +118,8 @@ struct Constants
 	VkDeviceSize offset;
 };
 bool AllocateConstants(CommandContext *context, VkDeviceSize size, Constants *constants);
+// A set for this recording, not written yet; null when none can be had.
+VkDescriptorSet AllocateSet(CommandContext *context, VkDescriptorSetLayout layout);
 
 }  // namespace gfx
 #endif  // T6_VULKAN

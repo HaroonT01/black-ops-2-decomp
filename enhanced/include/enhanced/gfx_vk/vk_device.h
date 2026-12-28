@@ -40,6 +40,7 @@ constexpr AspectFlags ASPECT_COLOR = VK_IMAGE_ASPECT_COLOR_BIT, ASPECT_DEPTH = V
 	X(DestroyInstance) \
 	X(EnumeratePhysicalDevices) \
 	X(GetPhysicalDeviceProperties) \
+	X(GetPhysicalDeviceProperties2) \
 	X(GetPhysicalDeviceFeatures2) \
 	X(GetPhysicalDeviceQueueFamilyProperties) \
 	X(GetPhysicalDeviceMemoryProperties) \
@@ -92,7 +93,7 @@ constexpr AspectFlags ASPECT_COLOR = VK_IMAGE_ASPECT_COLOR_BIT, ASPECT_DEPTH = V
 	X(UnmapMemory) \
 	X(CreateImage) \
 	X(DestroyImage) \
-	X(GetImageMemoryRequirements) \
+	X(GetImageMemoryRequirements2) \
 	X(BindImageMemory) \
 	X(CmdCopyBufferToImage) \
 	X(CmdCopyImage) \
@@ -111,6 +112,7 @@ constexpr AspectFlags ASPECT_COLOR = VK_IMAGE_ASPECT_COLOR_BIT, ASPECT_DEPTH = V
 	X(DestroyPipelineLayout) \
 	X(CreateDescriptorPool) \
 	X(DestroyDescriptorPool) \
+	X(ResetDescriptorPool) \
 	X(AllocateDescriptorSets) \
 	X(UpdateDescriptorSets) \
 	X(CreatePipelineCache) \
@@ -121,7 +123,6 @@ constexpr AspectFlags ASPECT_COLOR = VK_IMAGE_ASPECT_COLOR_BIT, ASPECT_DEPTH = V
 	X(DestroyPipeline) \
 	X(CmdBindPipeline) \
 	X(CmdBindDescriptorSets) \
-	X(CmdPushDescriptorSetKHR) \
 	X(CmdBindVertexBuffers) \
 	X(CmdBindVertexBuffers2) \
 	X(CmdBindIndexBuffer) \
@@ -188,8 +189,10 @@ struct Host
 	// The window's drawable size now (its client area), for a renderer to notice a swapchain that no longer fits it
 	// when the window system doesn't say so (a swapchain made before the window got its size). May be null.
 	bool (*windowSize)(const Host *host, uint32_t *width, uint32_t *height);
+	uint32_t test;                                  // DeviceTest bits (r_vkTest)
 };
 
+enum : uint32_t { ALL_IMAGES = 16384 };  // places in the table of every image (P0227)
 enum : uint32_t { MAX_SWAPCHAIN_IMAGES = 8, FRAME_SLOTS = 2, FRAME_MAX_COMMAND_BUFFERS = 8 };
 
 struct Swapchain
@@ -236,6 +239,8 @@ struct Device
 	bool samplerAnisotropy;    // enabled where the device has it (r_texFilterQuality's anisotropic filters)
 	bool fillModeNonSolid;     // enabled where the device has it (state bit 31's wireframe)
 	bool multiDrawIndirect;    // enabled where the device has it, with first instances in the list (P0226)
+	bool allResources;         // arrays of every image and sampler, written while in use (P0227): enabled where the device has them
+	bool useRecords;           // with those: draws reach their constants and textures through their record (r_vkAllResources)
 	bool occlusionQueryPrecise;  // enabled where the device has it: occlusion queries count samples exactly
 	Latency latency;           // the vendors' low latency modes and what the built-in one is told (P0166)
 	Swapchain swapchain;
@@ -255,6 +260,11 @@ struct Device
 	// serialize, and the render thread's frames and the uploads of any thread share the one queue (SubmitToQueue,
 	// PresentToQueue, WaitDeviceIdle)
 	mutable volatile int queueLock;
+	volatile uint32_t test;           // DeviceTest bits (r_vkTest)
+	bool exactFloats;                 // shaders may ask for exact infinities, NaN and signed zeros (dxbc_spirv.h)
+	bool compressionControl;          // VK_EXT_image_compression_control: an image can be made uncompressed
+	mutable volatile bool lost;  // a call said VK_ERROR_DEVICE_LOST: nothing more will be drawn (said in the log, once: DeviceLost)
+	PFN_vkGetDeviceFaultInfoEXT faultInfo;  // what the driver knows of it (VK_EXT_device_fault), or null
 };
 
 struct SwapchainDesc
@@ -270,6 +280,20 @@ struct SwapchainDesc
 	float hdrPeak;           // above 0: the HDR10 signal if the surface has it, for a display with this peak in nits
 };
 
+// What to rule out when a graphics card draws something wrong that a software one doesn't (r_vkTest, P0233).
+enum DeviceTest : uint32_t
+{
+	TEST_UNCOMPRESSED = 1,   // render targets the driver keeps uncompressed (at the start only)
+	TEST_WAIT = 2,           // the GPU done with each frame before the next is begun
+	TEST_FULL_BARRIERS = 4,  // every barrier waits for everything
+	TEST_LATE_CLEARS = 8,    // a pass clears its targets inside itself, not as it loads them
+	// parts of 4: these barriers alone wait for every stage and access
+	TEST_WIDE_COLOR = 16,    // a colour target's, to be read or copied
+	TEST_WIDE_DEPTH = 32,    // a depth target's, to be read or copied
+	TEST_WIDE_INTO = 64,     // those into a pass's targets, and around copies
+	TEST_WIDE_BUFFERS = 128, // those of the skinned vertices and the late camera
+};
+
 enum FrameStatus : uint32_t
 {
 	FRAME_OK,
@@ -280,7 +304,7 @@ enum FrameStatus : uint32_t
 
 // The instance, the host's surface, the best physical device that can present to it, and the logical device.
 // False, with a message, when the machine can't run the renderer: Vulkan 1.3 with dynamic rendering and
-// synchronization2, host query reset, null descriptors (VK_EXT_robustness2), BC texture compression (the zones' textures), VK_KHR_swapchain and VK_KHR_push_descriptor are
+// synchronization2, host query reset, null descriptors (VK_EXT_robustness2), BC texture compression (the zones' textures) and VK_KHR_swapchain are
 // required.
 bool CreateDevice(Device *device, const Host *host);
 // Waits for the GPU, then destroys everything CreateDevice and CreateSwapchain made. Safe on a half-made device.

@@ -21138,3 +21138,6 @@ t6sp_msstore	140B74AF0	data	g_sd_auxCallback	?g_sd_auxCallback@@3P6A_NPEAMII@ZEA
 t6mp_msstore	144070040	data	g_sd_streamEvent	?g_sd_streamEvent@@3PEAXEA	sound/sd_stream.cpp	structure	name made up: the event the mixer's thread sets after SD_DecodersUpdate	high
 t6zm_msstore	14406E0C0	data	g_sd_streamEvent	?g_sd_streamEvent@@3PEAXEA	sound/sd_stream.cpp	caller	Store MP 144070040: the same place in the mixer's thread, which is the same code	high
 t6sp_msstore	143E56798	data	g_sd_streamEvent	?g_sd_streamEvent@@3PEAXEA	sound/sd_stream.cpp	caller	Store MP 144070040: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	141F04890	data	com_quitInProgress	?com_quitInProgress@@3HC	qcommon/common.cpp	caller	Com_Quit_f sets it to 1 before it shuts anything down and nothing else in it does; the name is the later games'	medium
+t6zm_msstore	141F02910	data	com_quitInProgress	?com_quitInProgress@@3HC	qcommon/common.cpp	caller	Com_Quit_f sets it to 1 before it shuts anything down and nothing else in it does; the name is the later games'	medium
+t6sp_msstore	141C1B6B0	data	com_quitInProgress	?com_quitInProgress@@3HC	qcommon/common.cpp	caller	Com_Quit_f sets it to 1 before it shuts anything down and nothing else in it does; the name is the later games'	medium

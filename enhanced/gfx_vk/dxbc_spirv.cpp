@@ -61,11 +61,12 @@ enum : u32
 enum : u32
 {
 	DecBlock = 2, DecArrayStride = 6, DecBuiltIn = 11, DecNoPerspective = 13, DecFlat = 14, DecCentroid = 16,
-	DecSample = 17, DecInvariant = 18, DecNonWritable = 24, DecLocation = 30, DecBinding = 33, DecDescriptorSet = 34, DecOffset = 35,
+	DecSample = 17, DecInvariant = 18, DecNonWritable = 24, DecAliased = 20, DecNonUniform = 5300, DecLocation = 30, DecBinding = 33, DecDescriptorSet = 34, DecOffset = 35,
 	DecNoContraction = 42,
 };
 enum : u32 { ScUniformConstant = 0, ScInput = 1, ScUniform = 2, ScOutput = 3, ScPrivate = 6, ScFunction = 7, ScStorageBuffer = 12 };
 enum : u32 { BuiltInPosition = 0, BuiltInFragCoord = 15, BuiltInVertexIndex = 42, BuiltInInstanceIndex = 43 };
+enum : u32 { CapShaderNonUniform = 5301, CapRuntimeDescriptorArray = 5302, CapSampledImageArrayNonUniformIndexing = 5307 };
 enum : u32 { ImgBias = 1, ImgLod = 2, ImgGrad = 4, ImgConstOffset = 8, ImgSample = 0x40 };
 
 // ---- shader model 4 ----
@@ -223,8 +224,14 @@ struct Compiler
 	u32 outputVar[32];
 	u32 cbVar[14];
 	u32 cameraVar;
-	bool instanceModels;
-	u32 instanceBase;
+	u32 variant;               // ShaderVariant
+	u32 rowBase[4];            // cb register: where its rows start in the records' buffer, for one that is there
+	u32 recordRows, recordWords;  // that buffer as float4s and as uint4s
+	u32 recordFirst;           // the record's first row
+	u32 recordLinks;           // its links
+	u32 tableRow;              // the draw's table
+	u32 allSamplers;
+	u32 allImages[4][2][2];    // by image type, as imageTypes
 	u32 texVar[32], texType[32];
 	u32 sampVar[32];
 	u32 icbVar, icbCount;
@@ -539,7 +546,7 @@ struct Compiler
 	// can be anything at run time: Direct3D defines a read outside the array as zero, SPIR-V leaves it undefined, so the
 	// index is clamped and the result replaced by zero when it was outside.
 	bool Element(const Instruction &in, const Operand &o, u32 dimension, u32 array, u32 count, u32 storage, BaseType type,
-	             bool blockMember, Value &out)
+	             bool blockMember, Value &out, u32 from = 0)
 	{
 		const bool dynamic = o.index[dimension].relative >= 0;
 		if (!dynamic && o.index[dimension].immediate >= count)
@@ -554,8 +561,9 @@ struct Compiler
 			index = Ext(GlslUMin, T_UINT, 1, asUint.id, Constant(T_UINT, count - 1));
 		}
 		// Apply the base after the original per-record range check. A relative read must never cross records.
-		if (instanceBase && array == cbVar[3])
-			index = Binary(OpIAdd, T_UINT, Cast(index, T_UINT), {instanceBase, T_UINT, 1});
+		for (u32 base : rowBase)
+			if (base && base == from)
+				index = Binary(OpIAdd, T_UINT, Cast(index, T_UINT), {base, T_UINT, 1});
 		const u32 pointer = NewId(), id = NewId();
 		if (blockMember)
 			Emit(body, OpAccessChain, Pointer(storage, Type(type, 4)), pointer, array, Constant(T_INT, 0), index.id);
@@ -572,11 +580,12 @@ struct Compiler
 		return true;
 	}
 
-	// One row of a block of float4s at a constant index.
-	Value BlockRow(u32 block, u32 row)
+	// One row of a block of float4s at a constant index (from the row `base`, in the records' buffer).
+	Value BlockRow(u32 block, u32 row, u32 base = 0)
 	{
+		const u32 at = base ? Binary(OpIAdd, T_UINT, {Constant(T_UINT, row), T_UINT, 1}, {base, T_UINT, 1}).id : Constant(T_INT, row);
 		const u32 pointer = NewId(), id = NewId();
-		Emit(body, OpAccessChain, Pointer(ScUniform, Type(T_FLOAT, 4)), pointer, block, Constant(T_INT, 0), Constant(T_INT, row));
+		Emit(body, OpAccessChain, Pointer(base ? ScStorageBuffer : ScUniform, Type(T_FLOAT, 4)), pointer, block, Constant(T_INT, 0), at);
 		Emit(body, OpLoad, Type(T_FLOAT, 4), id, pointer);
 		return {id, T_FLOAT, 4};
 	}
@@ -617,7 +626,7 @@ struct Compiler
 				if (k == 2)
 					continue;
 				const u8 component[1] = {u8(k)};
-				const Value term = Binary(OpFMul, T_FLOAT, k == at ? plain : BlockRow(cbVar[reg], place.matrix + k),
+				const Value term = Binary(OpFMul, T_FLOAT, k == at ? plain : BlockRow(cbVar[reg], place.matrix + k, rowBase[reg]),
 				                          Splat(Shuffle(weights, component, 1), 4), true);
 				sum = sum.id ? Binary(OpFAdd, T_FLOAT, sum, term, true) : term;
 			}
@@ -674,7 +683,7 @@ struct Compiler
 				const auto &row = o.index[1];
 				iface.modelRowMask |= row.relative >= 0 || row.immediate >= 32 ? ~0u : 1u << row.immediate;
 			}
-			if (!Element(in, o, 1, cbVar[reg], iface.constantBufferVec4s[reg], instanceModels && reg == 3 ? ScStorageBuffer : ScUniform, T_FLOAT, true, out))
+			if (!Element(in, o, 1, cbVar[reg], iface.constantBufferVec4s[reg], reg < 4 && rowBase[reg] ? ScStorageBuffer : ScUniform, T_FLOAT, true, out, reg < 4 ? rowBase[reg] : 0))
 				return false;
 			if (vertex && bindings.cameraBinding != NO_CAMERA_BINDING && o.index[1].relative < 0)
 			{
@@ -1075,35 +1084,145 @@ struct Compiler
 		return true;
 	}
 
-	bool DeclareConstantBuffer(u32 reg, u32 vec4s)
+	// The records' buffer as an array of `type`4s without an end.
+	u32 RecordBuffer(BaseType type)
 	{
-		if (reg >= 14 || !vec4s || vec4s > 4096)
-			return Fail("constant buffer register or size", 0);
 		const u32 array = NewId(), block = NewId();
-		if (instanceModels && reg == 3)
-		{
-			if (!vertex || vec4s > MODEL_ROWS)
-				return Fail("incompatible static model constants", 0);
-			const u32 instance = Global(ScInput, Scalar(T_UINT)), index = NewId();
-			Emit(decorations, OpDecorate, instance, DecBuiltIn, BuiltInInstanceIndex);
-			Emit(body, OpLoad, Scalar(T_UINT), index, instance);
-			instanceBase = NewId();
-			Emit(body, OpIMul, Scalar(T_UINT), instanceBase, index, Constant(T_UINT, MODEL_ROWS));
-		}
-		const bool records = instanceModels && reg == 3;
-		if (records)
-			Emit(globals, OpTypeRuntimeArray, array, Type(T_FLOAT, 4));
-		else
-			Emit(globals, OpTypeArray, array, Type(T_FLOAT, 4), Constant(T_UINT, vec4s));
+		Emit(globals, OpTypeRuntimeArray, array, Type(type, 4));
 		Emit(decorations, OpDecorate, array, DecArrayStride, 16);
 		Emit(globals, OpTypeStruct, block, array);
 		Emit(decorations, OpDecorate, block, DecBlock);
 		Emit(decorations, OpMemberDecorate, block, 0, DecOffset, 0);
-		if (records)
-			Emit(decorations, OpMemberDecorate, block, 0, DecNonWritable);
-		cbVar[reg] = Global(records ? ScStorageBuffer : ScUniform, block);
+		Emit(decorations, OpMemberDecorate, block, 0, DecNonWritable);
+		const u32 buffer = Global(ScStorageBuffer, block);
+		Emit(decorations, OpDecorate, buffer, DecDescriptorSet, bindings.constantSet);
+		Emit(decorations, OpDecorate, buffer, DecBinding, bindings.modelBinding);
+		if (variant == SHADER_RECORDS)
+			Emit(decorations, OpDecorate, buffer, DecAliased);
+		return buffer;
+	}
+
+	// The instance's record: a vertex shader's by the instance's number, a pixel shader's by the one handed on.
+	void DeclareRecord()
+	{
+		if (recordRows)
+			return;
+		recordRows = RecordBuffer(T_FLOAT);
+		const u32 number = Global(ScInput, Scalar(T_UINT)), record = NewId();
+		if (vertex)
+			Emit(decorations, OpDecorate, number, DecBuiltIn, BuiltInInstanceIndex);
+		else
+		{
+			Emit(decorations, OpDecorate, number, DecLocation, u32(RECORD_LOCATION));
+			Emit(decorations, OpDecorate, number, DecFlat);
+		}
+		Emit(body, OpLoad, Scalar(T_UINT), record, number);
+		recordFirst = Binary(OpIMul, T_UINT, {record, T_UINT, 1}, {Constant(T_UINT, RECORD_ROWS), T_UINT, 1}).id;
+		if (variant == SHADER_RECORDS && vertex)
+		{
+			const u32 handed = Global(ScOutput, Scalar(T_UINT));
+			Emit(decorations, OpDecorate, handed, DecLocation, u32(RECORD_LOCATION));
+			Emit(decorations, OpDecorate, handed, DecFlat);
+			Emit(body, OpStore, handed, record);
+		}
+	}
+
+	// A word of the uint4 at `row` of the records' buffer.
+	u32 RecordWord(u32 row, u32 word)
+	{
+		const u32 pointer = NewId(), id = NewId();
+		Emit(body, OpAccessChain, Pointer(ScStorageBuffer, Scalar(T_UINT)), pointer, recordWords, Constant(T_INT, 0), row, Constant(T_UINT, word));
+		Emit(body, OpLoad, Scalar(T_UINT), id, pointer);
+		return id;
+	}
+
+	// The record's link `n`: 0 and 1 are cb1 and cb2, 2 is the table.
+	u32 Link(u32 n)
+	{
+		DeclareRecord();
+		if (!recordWords)
+		{
+			recordWords = RecordBuffer(T_UINT);
+			recordLinks = Binary(OpIAdd, T_UINT, {recordFirst, T_UINT, 1}, {Constant(T_UINT, MODEL_ROWS), T_UINT, 1}).id;
+		}
+		return RecordWord(recordLinks, n);
+	}
+
+	// Register `reg`'s word of the draw's table. Read where the instruction is: a register's texture is often only read on
+	// one side of a branch.
+	u32 TableWord(u32 reg)
+	{
+		const u32 row = Binary(OpIAdd, T_UINT, {tableRow, T_UINT, 1}, {Constant(T_UINT, reg / 4), T_UINT, 1}).id;
+		return RecordWord(row, reg % 4);
+	}
+
+	bool DeclareTable()
+	{
+		if (vertex)
+			return Fail("texture in a vertex shader with records", 0);
+		if (!tableRow)
+			tableRow = Link(2);
+		return true;
+	}
+
+	// An array without an end of every image (or sampler), bound once.
+	u32 AllOf(u32 type, u32 binding)
+	{
+		const u32 array = NewId();
+		Emit(globals, OpTypeRuntimeArray, array, type);
+		const u32 all = Global(ScUniformConstant, array);
+		Emit(decorations, OpDecorate, all, DecDescriptorSet, bindings.allSet);
+		Emit(decorations, OpDecorate, all, DecBinding, binding);
+		return all;
+	}
+
+	// Draws share pixels' groups on some hardware, so the place isn't the same for the whole group (NonUniform).
+	u32 LoadFrom(u32 all, u32 type, u32 at)
+	{
+		const u32 pointer = NewId(), id = NewId();
+		Emit(decorations, OpDecorate, at, DecNonUniform);
+		Emit(body, OpAccessChain, Pointer(ScUniformConstant, type), pointer, all, at);
+		Emit(decorations, OpDecorate, pointer, DecNonUniform);
+		Emit(body, OpLoad, type, id, pointer);
+		Emit(decorations, OpDecorate, id, DecNonUniform);
+		return id;
+	}
+
+	u32 LoadImage(u32 reg)
+	{
+		if (variant == SHADER_RECORDS)
+		{
+			const Value at = Binary(OpBitwiseAnd, T_UINT, {TableWord(reg), T_UINT, 1}, {Constant(T_UINT, TABLE_IMAGE_MASK), T_UINT, 1});
+			return LoadFrom(texVar[reg], texType[reg], at.id);
+		}
+		const u32 image = NewId();
+		Emit(body, OpLoad, texType[reg], image, texVar[reg]);
+		return image;
+	}
+
+	bool DeclareConstantBuffer(u32 reg, u32 vec4s)
+	{
+		if (reg >= 14 || !vec4s || vec4s > 4096)
+			return Fail("constant buffer register or size", 0);
+		if (variant != SHADER_PLAIN && (reg == 3 || (variant == SHADER_RECORDS && (reg == 1 || reg == 2))))
+		{
+			if ((variant == SHADER_MODELS && !vertex) || (reg == 3 && vec4s > MODEL_ROWS))
+				return Fail("constants that don't fit a record", 0);
+			DeclareRecord();
+			cbVar[reg] = recordRows;
+			rowBase[reg] = reg == 3 ? recordFirst : Link(reg - 1);
+			iface.constantBufferVec4s[reg] = uint16_t(vec4s);
+			return true;
+		}
+		const u32 array = NewId(), block = NewId();
+		Emit(globals, OpTypeArray, array, Type(T_FLOAT, 4), Constant(T_UINT, vec4s));
+		Emit(decorations, OpDecorate, array, DecArrayStride, 16);
+		Emit(globals, OpTypeStruct, block, array);
+		Emit(decorations, OpDecorate, block, DecBlock);
+		Emit(decorations, OpMemberDecorate, block, 0, DecOffset, 0);
+		cbVar[reg] = Global(ScUniform, block);
 		Emit(decorations, OpDecorate, cbVar[reg], DecDescriptorSet, bindings.constantSet);
-		Emit(decorations, OpDecorate, cbVar[reg], DecBinding, records ? bindings.modelBinding : bindings.constantBinding + reg);
+		Emit(decorations, OpDecorate, cbVar[reg], DecBinding, bindings.constantBinding + reg);
 		iface.constantBufferVec4s[reg] = uint16_t(vec4s);
 		return true;
 	}
@@ -1134,9 +1253,21 @@ struct Compiler
 		}
 		texType[reg] = imageType;
 		sampledImageTypes[reg] = sampledTypes[dim][compared ? 1 : 0][multisampled];
-		texVar[reg] = Global(ScUniformConstant, texType[reg]);
-		Emit(decorations, OpDecorate, texVar[reg], DecDescriptorSet, bindings.textureSet);
-		Emit(decorations, OpDecorate, texVar[reg], DecBinding, bindings.textureBinding + reg);
+		if (variant == SHADER_RECORDS)
+		{
+			if (reg >= TABLE_WORDS || !DeclareTable())
+				return Fail("texture register outside the table", 0);
+			u32 &all = allImages[dim][compared ? 1 : 0][multisampled];
+			if (!all)
+				all = AllOf(imageType, bindings.imagesBinding);
+			texVar[reg] = all;
+		}
+		else
+		{
+			texVar[reg] = Global(ScUniformConstant, texType[reg]);
+			Emit(decorations, OpDecorate, texVar[reg], DecDescriptorSet, bindings.textureSet);
+			Emit(decorations, OpDecorate, texVar[reg], DecBinding, bindings.textureBinding + reg);
+		}
 		iface.textures |= 1u << reg;
 		iface.textureDim[reg] = u8(dimension);
 		if (compared)
@@ -1153,9 +1284,20 @@ struct Compiler
 			typeSampler = NewId();
 			Emit(globals, OpTypeSampler, typeSampler);
 		}
-		sampVar[reg] = Global(ScUniformConstant, typeSampler);
-		Emit(decorations, OpDecorate, sampVar[reg], DecDescriptorSet, bindings.samplerSet);
-		Emit(decorations, OpDecorate, sampVar[reg], DecBinding, bindings.samplerBinding + reg);
+		if (variant == SHADER_RECORDS)
+		{
+			if (reg >= TABLE_WORDS || !DeclareTable())
+				return Fail("sampler register outside the table", 0);
+			if (!allSamplers)
+				allSamplers = AllOf(typeSampler, bindings.samplersBinding);
+			sampVar[reg] = allSamplers;
+		}
+		else
+		{
+			sampVar[reg] = Global(ScUniformConstant, typeSampler);
+			Emit(decorations, OpDecorate, sampVar[reg], DecDescriptorSet, bindings.samplerSet);
+			Emit(decorations, OpDecorate, sampVar[reg], DecBinding, bindings.samplerBinding + reg);
+		}
 		iface.samplers |= 1u << reg;
 		if (comparison)
 			iface.compareSamplers |= 1u << reg;
@@ -1194,10 +1336,20 @@ struct Compiler
 			Fail("undeclared texture or sampler", in.offset);
 			return 0;
 		}
-		const u32 image = NewId(), state = NewId(), combined = NewId();
-		Emit(body, OpLoad, texType[texture], image, texVar[texture]);
-		Emit(body, OpLoad, typeSampler, state, sampVar[sampler]);
+		const u32 image = LoadImage(texture);
+		u32 state;
+		if (variant == SHADER_RECORDS)
+			state = LoadFrom(allSamplers, typeSampler, Binary(OpShiftRightLogical, T_UINT, {TableWord(sampler), T_UINT, 1},
+			                                                  {Constant(T_UINT, TABLE_SAMPLER_SHIFT), T_UINT, 1}).id);
+		else
+		{
+			state = NewId();
+			Emit(body, OpLoad, typeSampler, state, sampVar[sampler]);
+		}
+		const u32 combined = NewId();
 		Emit(body, OpSampledImage, sampledImageTypes[texture], combined, image, state);
+		if (variant == SHADER_RECORDS)
+			Emit(decorations, OpDecorate, combined, DecNonUniform);
 		return combined;
 	}
 
@@ -1319,8 +1471,7 @@ struct Compiler
 			LeadingComponents(in.operands[1], 4, component);
 			detail = Read(in, in.operands[1], component + 3, 1, T_INT).id;
 		}
-		const u32 image = NewId(), id = NewId();
-		Emit(body, OpLoad, texType[texture], image, texVar[texture]);
+		const u32 image = LoadImage(texture), id = NewId();
 		if (in.hasOffsets)
 			Emit(body, OpImageFetch, Type(T_FLOAT, 4), id, image, address.id, ImgLod | ImgConstOffset, detail,
 			     OffsetConstant(in, texture));
@@ -1751,7 +1902,7 @@ constexpr u32 FourCC(char a, char b, char c, char d)
 }  // namespace
 
 bool DxbcToSpirv(const void *dxbcData, size_t size, const ShaderBindings &bindings, Arena &arena, ShaderResult &result,
-                 bool instanceModels)
+                 uint32_t variant)
 {
 	memset(&result, 0, sizeof(result));
 	const u8 *dxbc = static_cast<const u8 *>(dxbcData);
@@ -1784,7 +1935,7 @@ bool DxbcToSpirv(const void *dxbcData, size_t size, const ShaderBindings &bindin
 	memset(c, 0, sizeof(*c));
 	c->arena = &arena;
 	c->bindings = bindings;
-	c->instanceModels = instanceModels;
+	c->variant = variant;
 	c->nextId = 1;
 	Words *const sections[4] = {&c->decorations, &c->globals, &c->locals, &c->body};
 	for (Words *w : sections)
@@ -1802,6 +1953,7 @@ bool DxbcToSpirv(const void *dxbcData, size_t size, const ShaderBindings &bindin
 	c->vertex = program == 1;
 	c->iface.stage = c->vertex ? SHADER_STAGE_VERTEX : SHADER_STAGE_PIXEL;
 	const u32 *begin = tokens + 2, *end = tokens + tokens[1];
+	const bool allBound = variant == SHADER_RECORDS && !c->vertex;
 
 	c->glsl = c->NewId();
 	c->typeVoid = c->NewId();
@@ -1809,6 +1961,9 @@ bool DxbcToSpirv(const void *dxbcData, size_t size, const ShaderBindings &bindin
 	c->typeFunction = c->NewId();
 	Emit(c->globals, OpTypeFunction, c->typeFunction, c->typeVoid);
 	const u32 entry = c->NewId();
+
+	if (variant == SHADER_RECORDS && c->vertex)
+		c->DeclareRecord();  // (always: its number is handed on)
 
 	// Which textures are sampled with a comparison: their image type says so.
 	u32 compared = 0;
@@ -1976,6 +2131,11 @@ bool DxbcToSpirv(const void *dxbcData, size_t size, const ShaderBindings &bindin
 		}
 		t += length;
 	}
+	if (!c->failed && variant == SHADER_RECORDS)
+	{
+		if ((c->iface.inputRegisters & (c->vertex ? 0u : 1u << RECORD_LOCATION)) || (c->vertex && (c->iface.outputRegisters >> RECORD_LOCATION & 1)))
+			c->Fail("the record's location is taken", 0);
+	}
 	if (!c->failed && c->scopeCount)
 		c->Fail("unclosed if or loop", tokens[1]);
 	if (!c->failed && !c->terminated)
@@ -1997,6 +2157,14 @@ bool DxbcToSpirv(const void *dxbcData, size_t size, const ShaderBindings &bindin
 	Emit(out, OpCapability, 1);  // Shader
 	if (c->iface.discards)
 		Emit(out, OpCapability, 5379);  // DemoteToHelperInvocation
+	if (bindings.exactFloats)
+		Emit(out, OpCapability, 4466);  // SignedZeroInfNanPreserve
+	if (allBound)
+	{
+		Emit(out, OpCapability, u32(CapShaderNonUniform));
+		Emit(out, OpCapability, u32(CapRuntimeDescriptorArray));
+		Emit(out, OpCapability, u32(CapSampledImageArrayNonUniformIndexing));
+	}
 	Emit(out, OpExtInstImport, c->glsl, 0x4C534C47u, 0x6474732Eu, 0x3035342Eu, 0u);  // "GLSL.std.450"
 	Emit(out, OpMemoryModel, 0, 1);
 	Push(out, ((5 + c->interfaceCount) << 16) | OpEntryPoint);
@@ -2008,6 +2176,8 @@ bool DxbcToSpirv(const void *dxbcData, size_t size, const ShaderBindings &bindin
 		Push(out, c->interfaceIds[i]);
 	if (!c->vertex)
 		Emit(out, OpExecutionMode, entry, 7);  // OriginUpperLeft
+	if (bindings.exactFloats)
+		Emit(out, OpExecutionMode, entry, 4461, 32);  // SignedZeroInfNanPreserve, 32 bits
 	for (u32 section = 0; section < 2; ++section)
 		for (u32 i = 0; i < sections[section]->count; ++i)
 			Push(out, sections[section]->data[i]);

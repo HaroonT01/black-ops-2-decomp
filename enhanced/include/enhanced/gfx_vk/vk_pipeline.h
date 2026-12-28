@@ -3,10 +3,12 @@
 //
 // Bindings. Across every shader of the multiplayer zones (3923), vertex shaders declare cb0-cb3 and nothing else, and
 // pixel shaders cb0-cb3, t0-t15 and s0-s15: 36 bindings, more than the 32 push descriptors every device guarantees.
-// So set 0 is pushed and holds the constant buffers (bindings 0-3) and the textures (4-19), which change per draw;
+// So set 0 is a new set whenever something in it changes (vk_context.h, AllocateSet) and holds the constant buffers (bindings 0-3) and the textures (4-19), which change per draw;
 // binding 20 is the late latch's camera block, which vertex shaders read their camera matrices through (vk_latch.h).
 // Set 1 holds the samplers (0-15), whose combinations are few (56 distinct samplers), as descriptor sets made the first
-// time a combination is used and kept. The shader compiler is given the same layout (PipelineShaderBindings).
+// time a combination is used and kept. Where the device has arrays of every image (Device::allResources) set 2 holds them
+// all, and a draw reaches its own through its record (dxbc_spirv.h, SHADER_RECORDS; P0227): then only cb0 and the camera
+// are in set 0 for it. The shader compiler is given the same layout (PipelineShaderBindings).
 //
 // State. A GfxStateBits' two load words become the pipeline's rasterizer, blend and depth-stencil state exactly as
 // the engine's own decoders build their D3D11 descriptions (Load_CreateStateBits 140719AB0, R_HW_CreateBlendState
@@ -23,6 +25,7 @@
 #endif
 #ifdef T6_VULKAN
 #include "enhanced/gfx_vk/vk_context.h"
+#include "enhanced/gfx_vk/vk_resources.h"
 #include "enhanced/gfx_vk/vk_sampler.h"
 #include "enhanced/gfx_vk/vk_latch.h"
 #include "enhanced/gfx_vk/dxbc_spirv.h"
@@ -37,6 +40,7 @@ enum : uint32_t
 	PIPELINE_TEXTURE_BINDING = PIPELINE_CONSTANT_BUFFERS,  // t0 is binding 4 of set 0
 	PIPELINE_CAMERA_BINDING = PIPELINE_TEXTURE_BINDING + PIPELINE_TEXTURES,  // the camera block of set 0
 	PIPELINE_MODEL_BINDING = PIPELINE_CAMERA_BINDING + 1,  // the model records of set 0 (a storage buffer)
+	PIPELINE_ALL_SET = 2,                                  // every image (binding 0) and every sampler (binding 1), P0227
 	SAMPLER_SET_CACHE = 4096,                              // sampler combinations kept (a power of two)
 };
 
@@ -54,12 +58,15 @@ struct PipelineLayout
 	Device *device;
 	const SamplerTable *samplers;
 	const CameraLatch *latch;       // what the camera block is bound to
-	VkDescriptorSetLayout pushed;   // set 0
+	VkDescriptorSetLayout drawn;    // set 0
 	VkDescriptorSetLayout sampled;  // set 1
 	VkPipelineLayout handle;
 	VkDescriptorPool pool;          // set 1's descriptor sets
 	SamplerSetEntry entries[SAMPLER_SET_CACHE];
 	uint32_t entryCount;
+	VkDescriptorSetLayout all;      // set 2, where the device can (Device::allResources), else null
+	VkDescriptorPool allPool;
+	ImagePlaces images;
 	volatile int lock;              // the workers look combinations up at the same time
 };
 
@@ -73,9 +80,6 @@ VkDescriptorSet SamplerSet(PipelineLayout *layout, const VkSampler samplers[PIPE
 // The engine already knows each register's index from CreateSamplers. Zero also serves an unbound slot.
 VkDescriptorSet SamplerSetByIndex(PipelineLayout *layout, const uint8_t (&key)[PIPELINE_SAMPLERS]);
 
-// Binding one constant buffer (cb register) or texture (t register) of set 0 in a command buffer.
-void PushConstantBuffer(const PipelineLayout *layout, VkCommandBuffer commands, uint32_t reg, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize range);
-void PushTexture(const PipelineLayout *layout, VkCommandBuffer commands, uint32_t reg, VkImageView view, VkImageLayout imageLayout);
 void BindSamplerSet(const PipelineLayout *layout, VkCommandBuffer commands, VkDescriptorSet set);
 
 // The engine's state bits decoded into Vulkan terms.

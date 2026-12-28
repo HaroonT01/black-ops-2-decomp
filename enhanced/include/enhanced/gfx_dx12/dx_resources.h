@@ -80,6 +80,7 @@ struct Image
 	uint32_t refs;
 	uint32_t baseMip;
 	D3D12_RESOURCE_STATES mipLayouts[IMAGE_MAX_MIPS];  // every layer and plane of a mip is in one state
+	uint32_t place;  // (the Vulkan renderer's)
 	uint32_t dynamic;
 };
 

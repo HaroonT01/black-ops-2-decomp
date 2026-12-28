@@ -116,7 +116,7 @@ uint32_t RatePhysicalDevice(const Device *device, VkPhysicalDevice physical, uin
 	if (properties.apiVersion < VK_API_VERSION_1_3)
 		return 0;
 	const uint32_t extensionCount = ReadDeviceExtensions(device, physical);
-	if (!HasExtension(extensionCount, VK_KHR_SWAPCHAIN_EXTENSION_NAME) || !HasExtension(extensionCount, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)
+	if (!HasExtension(extensionCount, VK_KHR_SWAPCHAIN_EXTENSION_NAME)
 		|| !HasExtension(extensionCount, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME))
 		return 0;
 	VkPhysicalDeviceVulkan13Features features13 = {};
@@ -251,22 +251,71 @@ uint32_t FindMemoryType(const Device *device, uint32_t typeBits, VkMemoryPropert
 	return UINT32_MAX;
 }
 
+namespace {
+
+// A call's result, with the first VK_ERROR_DEVICE_LOST written to the log: where it was seen, in which frame, and what the
+// driver says happened. Every later call fails too, and says nothing about why.
+VkResult Checked(const Device *device, VkResult result, const char *doing)
+{
+	if (result != VK_ERROR_DEVICE_LOST || device->lost)
+		return result;
+	device->lost = true;
+	char text[400];
+	sprintf(text, "Vulkan: the graphics driver stopped (VK_ERROR_DEVICE_LOST) while %s, frame %u", doing, device->frameNumber);
+	Message(device, text);
+	if (device->faultInfo == nullptr)
+		return result;
+	VkDeviceFaultCountsEXT counts = {};
+	counts.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT;
+	if (device->faultInfo(device->handle, &counts, nullptr) != VK_SUCCESS)
+		return result;
+	VkDeviceFaultAddressInfoEXT addresses[8] = {};
+	VkDeviceFaultVendorInfoEXT vendors[8] = {};
+	counts.addressInfoCount = counts.addressInfoCount < 8 ? counts.addressInfoCount : 8;
+	counts.vendorInfoCount = counts.vendorInfoCount < 8 ? counts.vendorInfoCount : 8;
+	counts.vendorBinarySize = 0;
+	VkDeviceFaultInfoEXT info = {};
+	info.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT;
+	info.pAddressInfos = addresses;
+	info.pVendorInfos = vendors;
+	const VkResult read = device->faultInfo(device->handle, &counts, &info);
+	if (read != VK_SUCCESS && read != VK_INCOMPLETE)
+		return result;
+	sprintf(text, "Vulkan: the driver says: %.256s", info.description);
+	Message(device, text);
+	for (uint32_t i = 0; i < counts.addressInfoCount; ++i)
+	{
+		sprintf(text, "Vulkan: fault %u: kind %u at %08X%08X", i, static_cast<uint32_t>(addresses[i].addressType),
+		        static_cast<uint32_t>(addresses[i].reportedAddress >> 32), static_cast<uint32_t>(addresses[i].reportedAddress));
+		Message(device, text);
+	}
+	for (uint32_t i = 0; i < counts.vendorInfoCount; ++i)
+	{
+		sprintf(text, "Vulkan: fault detail %u: %.200s, code %08X%08X", i, vendors[i].description,
+		        static_cast<uint32_t>(vendors[i].vendorFaultCode >> 32), static_cast<uint32_t>(vendors[i].vendorFaultCode));
+		Message(device, text);
+	}
+	return result;
+}
+
+}  // namespace
+
 VkResult SubmitToQueue(const Device *device, uint32_t count, const VkSubmitInfo *submits, VkFence fence)
 {
 	Lock lock(&device->queueLock);
-	return device->vk.QueueSubmit(device->queue, count, submits, fence);
+	return Checked(device, device->vk.QueueSubmit(device->queue, count, submits, fence), "submitting work");
 }
 
 VkResult PresentToQueue(const Device *device, const VkPresentInfoKHR *present)
 {
 	Lock lock(&device->queueLock);
-	return device->vk.QueuePresentKHR(device->queue, present);
+	return Checked(device, device->vk.QueuePresentKHR(device->queue, present), "presenting");
 }
 
 void WaitDeviceIdle(const Device *device)
 {
 	Lock lock(&device->queueLock);
-	device->vk.DeviceWaitIdle(device->handle);
+	Checked(device, device->vk.DeviceWaitIdle(device->handle), "waiting for the device");
 }
 
 bool FrameFinished(const Device *device, uint32_t frame)
@@ -378,7 +427,7 @@ bool CreateDevice(Device *device, const Host *host)
 	if (best == 0)
 	{
 		Message(device, "Vulkan: no graphics device here supports Vulkan 1.3 with dynamic rendering, synchronization2, "
-						"host query reset, null descriptors (VK_EXT_robustness2), VK_KHR_swapchain and VK_KHR_push_descriptor and can "
+						"host query reset, null descriptors (VK_EXT_robustness2) and VK_KHR_swapchain, and can "
 						"present to the window");
 		DestroyDevice(device);
 		return false;
@@ -406,7 +455,6 @@ bool CreateDevice(Device *device, const Host *host)
 	const char *extensions[MAX_ENABLED_EXTENSIONS];
 	uint32_t extensionCount = 0;
 	extensions[extensionCount++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
-	extensions[extensionCount++] = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
 	extensions[extensionCount++] = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
 	if (device->fullScreenExclusive)
 		extensions[extensionCount++] = "VK_EXT_full_screen_exclusive";
@@ -439,8 +487,51 @@ bool CreateDevice(Device *device, const Host *host)
 	                                   &offered, &latencyFeatures, extensions, &extensionCount, nullptr);
 	if (HasExtension(offered, VK_EXT_HDR_METADATA_EXTENSION_NAME))
 		extensions[extensionCount++] = VK_EXT_HDR_METADATA_EXTENSION_NAME;
+	VkPhysicalDeviceImageCompressionControlFeaturesEXT compression = {};
+	compression.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT;
+	if (host->test & TEST_UNCOMPRESSED && HasExtension(offered, VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME))
+	{
+		VkPhysicalDeviceFeatures2 ask = {};
+		ask.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		ask.pNext = &compression;
+		device->vki.GetPhysicalDeviceFeatures2(device->physical, &ask);
+		if (compression.imageCompressionControl)
+		{
+			extensions[extensionCount++] = VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME;
+			compression.pNext = features13.pNext;
+			features13.pNext = &compression;
+			device->compressionControl = true;
+		}
+	}
+	device->test = host->test;
+	if (host->test != 0)
+	{
+		char text[120];
+		sprintf(text, "Vulkan: r_vkTest %u%s", host->test, !(host->test & TEST_UNCOMPRESSED) ? "" : device->compressionControl
+			? ", targets uncompressed (VK_EXT_image_compression_control)" : ", targets made storage images (no VK_EXT_image_compression_control)");
+		Message(device, text);
+	}
+	VkPhysicalDeviceFaultFeaturesEXT fault = {};
+	fault.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+	if (HasExtension(offered, VK_EXT_DEVICE_FAULT_EXTENSION_NAME))
+	{
+		VkPhysicalDeviceFeatures2 ask = {};
+		ask.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		ask.pNext = &fault;
+		device->vki.GetPhysicalDeviceFeatures2(device->physical, &ask);
+		fault.deviceFaultVendorBinary = VK_FALSE;
+		if (fault.deviceFault)
+		{
+			extensions[extensionCount++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
+			fault.pNext = features13.pNext;
+			features13.pNext = &fault;
+		}
+	}
 	VkPhysicalDeviceFeatures2 query = {};
 	query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+	VkPhysicalDeviceVulkan12Features available12 = {};
+	available12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+	query.pNext = &available12;
 	device->vki.GetPhysicalDeviceFeatures2(device->physical, &query);
 	const VkPhysicalDeviceFeatures available = query.features;
 	VkPhysicalDeviceFeatures2 enabled = {};
@@ -456,6 +547,23 @@ bool CreateDevice(Device *device, const Host *host)
 	device->occlusionQueryPrecise = available.occlusionQueryPrecise == VK_TRUE;
 	device->multiDrawIndirect = available.multiDrawIndirect == VK_TRUE && available.drawIndirectFirstInstance == VK_TRUE;
 	enabled.features.multiDrawIndirect = enabled.features.drawIndirectFirstInstance = device->multiDrawIndirect ? VK_TRUE : VK_FALSE;
+	VkPhysicalDeviceVulkan12Properties limits = {};
+	limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+	VkPhysicalDeviceProperties2 properties2 = {};
+	properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+	properties2.pNext = &limits;
+	device->vki.GetPhysicalDeviceProperties2(device->physical, &properties2);
+	device->exactFloats = limits.shaderSignedZeroInfNanPreserveFloat32 == VK_TRUE;
+	device->allResources = available12.runtimeDescriptorArray && available12.shaderSampledImageArrayNonUniformIndexing
+		&& available12.descriptorBindingPartiallyBound && available12.descriptorBindingSampledImageUpdateAfterBind
+		&& available12.descriptorBindingUpdateUnusedWhilePending
+		&& limits.maxPerStageDescriptorUpdateAfterBindSampledImages >= ALL_IMAGES + 64 && limits.maxDescriptorSetUpdateAfterBindSampledImages >= ALL_IMAGES + 64
+		&& limits.maxPerStageUpdateAfterBindResources >= ALL_IMAGES + 256 && limits.maxPerStageDescriptorUpdateAfterBindSamplers >= 128;
+	if (device->allResources)
+		features12.descriptorIndexing = features12.runtimeDescriptorArray = features12.shaderSampledImageArrayNonUniformIndexing
+			= features12.descriptorBindingPartiallyBound = features12.descriptorBindingSampledImageUpdateAfterBind
+			= features12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+	features12.descriptorIndexing = features12.descriptorIndexing && available12.descriptorIndexing;
 	VkDeviceCreateInfo deviceInfo = {};
 	deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 	deviceInfo.pNext = &enabled;
@@ -476,6 +584,8 @@ bool CreateDevice(Device *device, const Host *host)
 		return false;
 	}
 	device->vk.GetDeviceQueue(device->handle, device->queueFamily, 0, &device->queue);
+	if (fault.deviceFault)
+		device->faultInfo = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(device->vki.GetDeviceProcAddr(device->handle, "vkGetDeviceFaultInfoEXT"));
 	if (!CreateLatency(device))
 	{
 		Message(device, "Vulkan: the finished frames' semaphore could not be created");
@@ -566,6 +676,8 @@ bool CreateSwapchain(Device *device, const SwapchainDesc *desc)
 {
 	// nothing may still be drawing to the images that are about to go
 	WaitDeviceIdle(device);
+	if (device->lost)
+		return false;
 
 	// a fullscreen request only means something to a device with the extension; without it the swapchain is an
 	// ordinary one and AcquireFullScreenExclusive says no
@@ -801,12 +913,14 @@ bool CreateSwapchain(Device *device, const SwapchainDesc *desc)
 
 FrameStatus BeginFrame(Device *device, VkCommandBuffer *commands)
 {
+	if (device->lost || device->swapchain.handle == VK_NULL_HANDLE)
+		return FRAME_FAILED;
 	FrameSlot *const slot = &device->frames[device->frameNumber % FRAME_SLOTS];
 	const double arrived = device->latency.now != nullptr ? device->latency.now() : 0;
 	if (slot->submitted)
 	{
 		// the frame this slot last held has to be off the GPU before its commands are recorded over
-		if (device->vk.WaitForFences(device->handle, 1, &slot->finished, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+		if (Checked(device, device->vk.WaitForFences(device->handle, 1, &slot->finished, VK_TRUE, UINT64_MAX), "waiting for a frame") != VK_SUCCESS)
 			return FRAME_FAILED;
 		device->vk.ResetFences(device->handle, 1, &slot->finished);
 		slot->submitted = false;
@@ -814,7 +928,8 @@ FrameStatus BeginFrame(Device *device, VkCommandBuffer *commands)
 	const bool held = device->imageHeld;
 	if (!held)
 	{
-		const VkResult acquired = device->vk.AcquireNextImageKHR(device->handle, device->swapchain.handle, UINT64_MAX, slot->acquired, VK_NULL_HANDLE, &device->imageIndex);
+		const VkResult acquired = Checked(device, device->vk.AcquireNextImageKHR(device->handle, device->swapchain.handle, UINT64_MAX, slot->acquired,
+		                                                                             VK_NULL_HANDLE, &device->imageIndex), "acquiring an image");
 		if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
 			return FRAME_OUT_OF_DATE;
 		if (acquired == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT)
@@ -902,6 +1017,8 @@ FrameStatus EndFrame(Device *device, const VkCommandBuffer *commands, uint32_t c
 		return FRAME_FAILED;
 	slot->submitted = true;
 	++device->frameNumber;
+	if (device->test & TEST_WAIT)
+		WaitDeviceIdle(device);
 	VkPresentInfoKHR presentInfo = {};
 	presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
 	presentInfo.waitSemaphoreCount = 1;
@@ -1042,6 +1159,33 @@ bool Allocate(Allocator *allocator, const VkMemoryRequirements *requirements, Vk
 	*allocation = {};
 	allocation->range = MEMORY_NO_RANGE;
 	return false;
+}
+
+bool AllocateDedicated(Allocator *allocator, const VkMemoryRequirements *requirements, VkImage image, Allocation *allocation)
+{
+	*allocation = {};
+	allocation->range = MEMORY_NO_RANGE;
+	Device *const device = allocator->device;
+	VkMemoryDedicatedAllocateInfo dedicated = {};
+	dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+	dedicated.image = image;
+	VkMemoryAllocateInfo info = {};
+	info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+	info.pNext = &dedicated;
+	info.allocationSize = requirements->size;
+	info.memoryTypeIndex = FindMemoryType(device, requirements->memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+	if (info.memoryTypeIndex == UINT32_MAX || device->vk.AllocateMemory(device->handle, &info, nullptr, &allocation->memory) != VK_SUCCESS)
+	{
+		allocation->memory = VK_NULL_HANDLE;
+		return false;
+	}
+	allocation->size = requirements->size;
+	const Lock lock(&allocator->lock);
+	++allocator->stats.allocations;
+	++allocator->stats.blocks;
+	allocator->stats.used += allocation->size;
+	allocator->stats.reserved += allocation->size;
+	return true;
 }
 
 }  // namespace gfx

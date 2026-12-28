@@ -73,11 +73,12 @@ void BeginSkinJobs(const Device *, Commands commands, const SkinPipeline *pipeli
 	commands->SetPipelineState(pipeline->handle);
 }
 
-void BindSkinPage(const Device *, Commands commands, const SkinPipeline *, const Buffer *page, const Constants &bones, uint32_t, const Buffer *out)
+bool BindSkinPage(CommandContext *, Commands commands, const SkinPipeline *, const Buffer *page, const Constants &bones, uint32_t, const Buffer *out)
 {
 	commands->SetComputeRootShaderResourceView(1, page->address);
 	commands->SetComputeRootShaderResourceView(2, bones.buffer->address + bones.offset);
 	commands->SetComputeRootUnorderedAccessView(3, out->address);
+	return true;
 }
 
 void DispatchSkinJob(const Device *, Commands commands, const SkinPipeline *, const SkinJob &job)

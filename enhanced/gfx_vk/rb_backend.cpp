@@ -218,6 +218,24 @@ gfx::StagingTexture *R_VkReadBackBuffer()
 	return s_backBufferRead.result;
 }
 
+// P0228. The graphics driver stopped: nothing more can be drawn, and the game would run on behind its last picture (or
+// none, with only the cursor to see). Said, and the game closed. The log has where (vk_device.cpp, Checked).
+extern "C" __declspec(dllimport) BOOL WINAPI TerminateProcess(HANDLE process, UINT exitCode);
+static void R_VkDeviceLost()
+{
+	const gfx::Renderer *const renderer = gfx::g_renderer;
+	gfx::Win32_RestoreGammaRamp(static_cast<HWND>(renderer->device.host.window));
+	ShowWindow(DX(windows)[0].hwnd, SW_MINIMIZE);
+	ShowCursor(TRUE);
+	MessageBoxA(nullptr, renderer->framesShown > 30
+		? "The graphics driver stopped responding to the game.\n\nThe log next to the game (t6_vulkan.log or t6_d3d12.log) says where. "
+		  "If it happens again, choose another renderer in Settings > Graphics."
+		: "The graphics driver could not run this renderer.\n\nThe game will use another one the next time it starts. "
+		  "The log next to the game (t6_vulkan.log or t6_d3d12.log) says where it stopped.",
+		"Call of Duty: Black Ops II", 0x50010);  // MB_ICONERROR, MB_SETFOREGROUND, MB_TOPMOST
+	TerminateProcess(GetCurrentProcess(), 1);
+}
+
 // 140735BC0, Vulkan: the faithful end-of-frame chores around the renderer's present. While a high-resolution
 // screenshot is taken the frame is not presented, as in the Direct3D build: the back buffer is copied into the tile
 // image and its staging copy, the frame submitted without presenting and waited for (the Direct3D build's map of the
@@ -264,6 +282,8 @@ void RB_SwapBuffers()
 		const long long start = FrameTiming_Now();
 		gfx::RendererPresent(renderer, Dvar_GetBool(r_vsync) || Dvar_GetBool(r_loadingScreen));
 		FrameTiming_Add(FRAME_TIMING_VK_PRESENT, start);
+		if (renderer->device.lost)
+			R_VkDeviceLost();
 		FrameTiming_SubmitDrawStats(renderer->immediatePass.stats);
 		renderer->immediatePass.stats = {};
 		renderer->timeGpu = start != 0;  // P0222

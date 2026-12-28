@@ -122,6 +122,7 @@ struct Image
 	// A target's layout per mip, kept by the passes that draw into and read it (vk_pass.h); every layer of a mip is in
 	// the same layout. Images that are not targets stay in `layout` between upload batches instead.
 	VkImageLayout mipLayouts[IMAGE_MAX_MIPS];
+	uint32_t place;                 // its descriptor in the table of every image (ImagePlaces); 0 until first drawn with
 	uint32_t dynamic;               // a CPU-writable texture's slot in its TextureStore (vk_texture.h) plus one; 0 if not
 };
 
@@ -142,8 +143,22 @@ struct ImageViewDesc
 
 enum : uint32_t { RESOURCES_MAX_PENDING = 1024 };
 
+// Every image a draw has read, in one descriptor set a shader indexes (P0227). An image gets its place when it is first drawn
+// with, and gives it back when it is destroyed, which is after the GPU is done with it. Place 0 has no image: it reads as zeros.
+struct ImagePlaces
+{
+	Device *device;                 // null: not made
+	VkDescriptorSet set;
+	uint32_t binding;
+	volatile int lock;
+	uint32_t used;                  // places taken at some time
+	uint32_t freeCount;
+	uint32_t free[ALL_IMAGES];      // of those, given back
+};
+
 struct Resources
 {
+	ImagePlaces *places;            // told of destroyed images; may be null
 	Device *device;
 	Allocator *allocator;
 	Buffer staging;

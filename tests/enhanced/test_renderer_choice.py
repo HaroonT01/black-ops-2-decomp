@@ -37,8 +37,14 @@ def run(ctx, available, saved, frames):
         name = "C:\\game\\t6_enhanced.dll"
         mu.mem_write(arg(mu, 1), name.encode("utf-16-le") + b"\0\0")
         mu.reg_write(x86.UC_X86_REG_RAX, len(name))
-    ctx.imports({"kernel32.dll!GetModuleHandleW": (imported(0x180000000), 1),
-                 "kernel32.dll!GetProcAddress": (imported(AVAILABLE if available else 0), 2),
+    def exported(m, mu):
+        name = text(mu, arg(mu, 1))
+        # (VirtualProtect is Quit_Prepare's, which does nothing without: P0231)
+        mu.reg_write(x86.UC_X86_REG_RAX, AVAILABLE if available and name != "VirtualProtect" else 0)
+    ctx.imports({"kernel32.dll!CreateThread": (imported(0), 6),  # Quit_Prepare's watcher
+                 "kernel32.dll!GetModuleHandleA": (imported(0x180000000), 1),
+                 "kernel32.dll!GetModuleHandleW": (imported(0x180000000), 1),
+                 "kernel32.dll!GetProcAddress": (exported, 2),
                  "kernel32.dll!GetModuleFileNameW": (path, 3),
                  "kernel32.dll!DeleteFileW": (imported(1, lambda mu: events.append(("delete", text(mu, arg(mu, 0), 2)))), 1)})
 

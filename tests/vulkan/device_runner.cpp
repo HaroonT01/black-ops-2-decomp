@@ -1011,9 +1011,25 @@ static bool Draw(DrawTest *test, const float clear[4], const Quad *quads, uint32
 				break;
 			std::memcpy(placement.data, quads[i].offset, 16);
 			std::memcpy(tint.data, quads[i].tint, 16);
-			PushConstantBuffer(test->layout, commands, 0, placement.buffer, placement.offset, 16);
-			PushConstantBuffer(test->layout, commands, 1, tint.buffer, tint.offset, 16);
-			PushTexture(test->layout, commands, 0, test->texture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+			const VkDescriptorSet set = AllocateSet(test->context, test->layout->drawn);
+			const VkDescriptorBufferInfo constants[2] = {{placement.buffer, placement.offset, 16}, {tint.buffer, tint.offset, 16}};
+			const VkDescriptorImageInfo texture = {VK_NULL_HANDLE, test->texture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+			VkWriteDescriptorSet writes[3] = {};
+			for (uint32_t w = 0; w < 3; ++w)
+			{
+				writes[w].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				writes[w].dstSet = set;
+				writes[w].dstBinding = w < 2 ? w : static_cast<uint32_t>(PIPELINE_TEXTURE_BINDING);
+				writes[w].descriptorCount = 1;
+				writes[w].descriptorType = w < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+				writes[w].pBufferInfo = w < 2 ? &constants[w] : nullptr;
+				writes[w].pImageInfo = w < 2 ? nullptr : &texture;
+			}
+			ok = set != VK_NULL_HANDLE;
+			if (!ok)
+				break;
+			device->vk.UpdateDescriptorSets(device->handle, 3, writes, 0, nullptr);
+			device->vk.CmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, test->layout->handle, 0, 1, &set, 0, nullptr);
 			BindSamplerSet(test->layout, commands, samplerSet);
 			const VkDeviceSize zero = 0, stride = 16;
 			device->vk.CmdBindVertexBuffers2(commands, 0, 1, &test->quad.handle, &zero, nullptr, &stride);
@@ -1084,7 +1100,7 @@ static void RunPipelines(Device *device, const char *shaderDir)
 	CreateSamplers(samplers, device);
 	PipelineLayout *layout = new PipelineLayout;
 	TestLatch latch(device);
-	Check(CreatePipelineLayout(layout, device, samplers, latch.latch), "pipeline layout: a pushed set of 21, a cached sampler set of 16");
+	Check(CreatePipelineLayout(layout, device, samplers, latch.latch), "pipeline layout: a set of 22 for each draw, a cached sampler set of 16");
 	const ShaderBindings bindings = PipelineShaderBindings();
 	Check(bindings.constantSet == 0 && bindings.textureSet == 0 && bindings.textureBinding == 4 && bindings.samplerSet == 1 && bindings.samplerBinding == 0 && bindings.cameraBinding == 20,
 		"the shader compiler is given the same layout");
@@ -1423,7 +1439,7 @@ static std::vector<uint8_t> BuildDxbc(const std::vector<uint32_t> &code, const s
 static uint32_t Operand(uint32_t type, uint32_t mask) { return 2u | (mask << 4) | (type << 12) | (1u << 20); }
 static uint32_t Swizzled(uint32_t type, uint32_t swizzle) { return 2u | (1u << 2) | (swizzle << 4) | (type << 12) | (1u << 20); }
 static uint32_t Opcode(uint32_t op, uint32_t length, uint32_t extra = 0) { return op | extra | (length << 24); }
-enum : uint32_t { REG_INPUT = 1, REG_OUTPUT = 2, OP_MOV = 0x36, OP_RET = 0x3E, OP_DCL_INPUT = 0x5F, OP_DCL_INPUT_PS = 0x62,
+enum : uint32_t { REG_INPUT = 1, REG_OUTPUT = 2, REG_SAMPLER = 6, REG_TEXTURE = 7, OP_MOV = 0x36, OP_RET = 0x3E, OP_DCL_INPUT = 0x5F, OP_DCL_INPUT_PS = 0x62,
 	OP_DCL_OUTPUT = 0x65, OP_DCL_OUTPUT_SIV = 0x67, XYZW = 0xE4, XYXX = 0x04 };
 
 static std::vector<uint32_t> Program(uint32_t versionToken, std::vector<uint32_t> body)
@@ -3217,17 +3233,17 @@ static void RunDraws(Device *device, const char *shaderDir)
 		Check(state->stats.attempts == 2 && state->stats.pipelineLookups == 1 && state->stats.samplerLookups == 1 &&
 			state->stats.dynamicWrites == 5 && state->stats.vertexBinds == 1 && state->stats.indexBinds == 1,
 			"only constants and textures change for the second draw");
-		Check(state->stats.descriptorPushes == 2 && state->stats.descriptorsWritten == 23,
-			"full set followed by cb1 and t0 only");
+		Check(state->stats.descriptorSets == 2 && state->stats.descriptorsWritten == 44,
+			"each draw's set written whole: the constants and the texture changed");
 		// a draw with an unbound texture register reads zeros, as Direct3D's unbound view does
 		SetShaderResource(state, 0, nullptr);
 		SetScissor(state, 0, 0, 16, 32);  // only the left half
 		DrawIndexed(state, pipelines, 6, 3, 2);
 		Check(state->stats.dynamicWrites == 6, "scissor change sends one command");
-		Check(state->stats.descriptorPushes == 3 && state->stats.descriptorsWritten == 24,
-			"unbinding t0 updates only that descriptor");
+		Check(state->stats.descriptorSets == 3 && state->stats.descriptorsWritten == 66,
+			"unbinding t0 takes a new set");
 		DrawIndexed(state, pipelines, 6, 3, 2);
-		Check(state->stats.descriptorPushes == 3, "unchanged set needs no descriptor push");
+		Check(state->stats.descriptorSets == 3, "nothing changed: the same set");
 		SetVertexStream(state, 1, nullptr, 0, 0);
 		DrawIndexed(state, pipelines, 6, 3, 2);
 		Check(state->draws == 4 && state->skippedDraws == 1, "a draw from a stream with no buffer is skipped, not recorded");
@@ -3384,6 +3400,9 @@ static void RunDraws(Device *device, const char *shaderDir)
 	const auto colorDxbc = BuildDxbc(TestPixelProgram(), {});
 	std::vector<uint8_t> arena(16u << 20);
 	ShaderStore *modelStore = new ShaderStore;
+	// (as on a device without arrays of every image; with them: below)
+	const bool allResources = device->allResources;
+	device->allResources = false;
 	InitShaderStore(modelStore, device, arena.data(), arena.size());
 	Shader *modelVS = CreateEngineShader(modelStore, modelDxbc.data(), modelDxbc.size(), SHADER_STAGE_VERTEX);
 	Shader *modelPS = CreateEngineShader(modelStore, colorDxbc.data(), colorDxbc.size(), SHADER_STAGE_PIXEL);
@@ -3425,7 +3444,8 @@ static void RunDraws(Device *device, const char *shaderDir)
 		instanced = SetConstants(state, 3, modelData[2], MODEL_BYTES) && AllocateModels(context, 2, &records);
 		if (instanced)
 		{
-			memcpy(records.data, modelData, MODEL_BYTES * 2);
+			memcpy(records.data, modelData[0], MODEL_BYTES);
+			memcpy(static_cast<unsigned char *>(records.data) + MODEL_RECORD, modelData[1], MODEL_BYTES);
 			Check(records.offset % MODEL_RECORD == 0 && !DrawModelBatch(state, pipelines, 6, 3, 2, records, 0, true)
 			      && !DrawModelBatch(state, pipelines, 6, 3, 2, records, MODEL_BATCH + 1, true), "invalid instance counts rejected");
 			// each model a draw of its own, and both again as one: nothing is bound between the three, one indirect draw
@@ -3469,6 +3489,99 @@ static void RunDraws(Device *device, const char *shaderDir)
 	Check(modelVS && modelVS->id != oldId, "a shader made in its place has an id of its own");
 	ReleaseEngineShader(modelStore, modelVS);
 	ReleaseEngineShader(modelStore, modelPS);
+
+	// Everything through the draw's record (P0227): two models with textures and constants of their own, one draw command
+	device->allResources = allResources;
+	if (allResources)
+	{
+		resources->places = &layout->images;
+		const uint32_t ANYWHERE = 1u << 20 | REG_SAMPLER << 12;
+		const auto textureCode = Program(0x00000040u, {
+			Opcode(89, 4), cb, 1, 2,
+			Opcode(90, 3), ANYWHERE, 2,
+			Opcode(88, 4, 3u << 11), 1u << 20 | REG_TEXTURE << 12, 5, 0x5555,
+			Opcode(OP_DCL_INPUT_PS, 3, 2u << 11), Operand(REG_INPUT, 3), 1,
+			Opcode(OP_DCL_OUTPUT, 3), Operand(REG_OUTPUT, 15), 0,
+			Opcode(104, 2), 1,
+			Opcode(69, 9), Operand(0, 15), 0, Swizzled(REG_INPUT, XYXX), 1, Swizzled(REG_TEXTURE, XYZW), 5, ANYWHERE, 2,
+			Opcode(56, 8), Operand(REG_OUTPUT, 15), 0, Swizzled(0, XYZW), 0, cb, 1, 1,
+			Opcode(OP_RET, 1)});
+		const auto textureDxbc = BuildDxbc(textureCode, {});
+		modelVS = CreateEngineShader(modelStore, modelDxbc.data(), modelDxbc.size(), SHADER_STAGE_VERTEX);
+		modelPS = CreateEngineShader(modelStore, textureDxbc.data(), textureDxbc.size(), SHADER_STAGE_PIXEL);
+		const unsigned char red[4] = {255, 0, 0, 255}, white[4] = {255, 255, 255, 255};
+		const EngineTextureDesc oneDesc = {ENGINE_MAP_2D, 1, 1, 1, 1, 0, 28};
+		const SubresourceData redData = {red, 4, 0}, whiteData = {white, 4, 0};
+		Image *redTexture = CreateEngineTexture(textures, &oneDesc, &redData), *whiteTexture = CreateEngineTexture(textures, &oneDesc, &whiteData);
+		const float tints[2][2][4] = {{{0, 0, 0, 0}, {1, 1, 1, 1}}, {{0, 0, 0, 0}, {0, 1, 0, 1}}};
+		bool linked = modelVS != nullptr && modelPS != nullptr && modelVS->modelModule != VK_NULL_HANDLE && modelPS->modelModule != VK_NULL_HANDLE
+			&& redTexture != nullptr && whiteTexture != nullptr && FlushEngineTextures(textures) && BeginFrame(device, &frame) == FRAME_OK;
+		commands = linked ? BeginContext(context, device->frameNumber % FRAME_SLOTS, nullptr) : VK_NULL_HANDLE;
+		linked = commands != VK_NULL_HANDLE;
+		if (linked)
+		{
+			const float blue[4] = {0, 0, 1, 1};
+			SetShaders(state, modelVS, modelPS);
+			SetTargets(state, &firstView, 1, nullptr);
+			ClearColor(state, firstView, blue);
+			SetSampler(state, 2, GetSamplerIndex(samplers, 0, 0));
+			Constants records{};
+			linked = AllocateModels(context, 2, &records);
+			memcpy(static_cast<unsigned char *>(records.data), modelData[0], MODEL_BYTES);
+			memcpy(static_cast<unsigned char *>(records.data) + MODEL_RECORD, modelData[1], MODEL_BYTES);
+			Constants second = records;
+			second.offset += MODEL_RECORD;
+			second.data = static_cast<unsigned char *>(records.data) + MODEL_RECORD;
+			SetShaderResource(state, 5, redTexture);
+			linked = linked && SetConstants(state, 1, tints[0], sizeof(tints[0])) && DrawModelBatch(state, pipelines, 6, 3, 2, records, 1, true);
+			SetShaderResource(state, 5, whiteTexture);
+			linked = linked && SetConstants(state, 1, tints[1], sizeof(tints[1])) && DrawModelBatch(state, pipelines, 6, 3, 2, second, 1, true);
+			Check(linked && context->pendingCount == 2 && redTexture->place != 0 && whiteTexture->place != 0 && redTexture->place != whiteTexture->place,
+				"two draws with textures and constants of their own are one run");
+			// an ordinary draw: cb3 as it was set, copied into a record; again, the same record; then with a full ring
+			const uint32_t skipped = state->skippedDraws;
+			SetScissor(state, 0, 0, 32, 4);
+			linked = linked && SetConstants(state, 3, modelData[2], MODEL_BYTES);
+			DrawIndexed(state, pipelines, 6, 3, 2);
+			const VkDeviceSize record = state->linked.recordOffset;
+			DrawIndexed(state, pipelines, 6, 3, 2);
+			Check(record != 0 && state->linked.recordOffset == record && context->pendingCount == 2, "an ordinary draw has a record too, used again while nothing changes");
+			ConstantRing &ring = context->rings[context->slot];
+			const uint32_t ringBuffer = ring.current;
+			ring.used = ring.buffers[ring.current].size - 300;
+			SetConstants(state, 3, modelData[2], MODEL_BYTES);
+			DrawIndexed(state, pipelines, 6, 3, 2);
+			Check(ring.current == ringBuffer + 1 && state->linked.buffer == ring.buffers[ring.current].handle && state->skippedDraws == skipped, "a full ring: everything of the draw in the next buffer");
+			EndPass(state);
+			linked = EndContext(context) && EndFrame(device, &commands, 1) == FRAME_OK && linked;
+		}
+		device->vk.DeviceWaitIdle(device->handle);
+		if (linked)
+		{
+			first->layout = first->mipLayouts[0];
+			linked = ReadImage(resources, first, 0, 0, pixels.data());
+			for (unsigned y = 0; linked && y < 32; ++y)
+				for (unsigned x = 0; linked && x < 32; ++x)
+				{
+					const auto *p = pixels.data() + 4 * (32 * y + x);
+					const bool green = y < 4 ? x >= 12 : x >= 16, isRed = y < 4 ? x < 12 : x < 16;
+					linked = p[0] == (isRed ? 255 : 0) && p[1] == (green ? 255 : 0) && p[2] == 0 && p[3] == 255;
+				}
+		}
+		Check(linked, "each with its own texture, sampler, constants and place");
+		device->useRecords = false;
+		Check(!CanInstanceModels(state, true), "r_vkAllResources 0: every draw binds its own");
+		device->useRecords = true;
+		const uint32_t place = redTexture ? redTexture->place : 0;
+		ReleaseEngineTexture(textures, redTexture, 0);
+		CollectReleasedTextures(textures, device->frameNumber);
+		Check(layout->images.freeCount == 1 && layout->images.free[0] == place, "a destroyed image gives its place back");
+		ReleaseEngineTexture(textures, whiteTexture, 0);
+		CollectReleasedTextures(textures, device->frameNumber);
+		SetShaderResource(state, 5, nullptr);
+		ReleaseEngineShader(modelStore, modelVS);
+		ReleaseEngineShader(modelStore, modelPS);
+	}
 	DestroyShaderStore(modelStore);
 	delete modelStore;
 

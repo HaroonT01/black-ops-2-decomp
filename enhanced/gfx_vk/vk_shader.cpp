@@ -227,9 +227,9 @@ uint32_t CollectReleasedPipelines(PipelineTable *table, ShaderStore *store, uint
 	return SweepTable(table->entries, PIPELINE_TABLE_SIZE, &table->count,
 		[&](const PipelineDesc &desc) {
 			// (an id of 0: no pixel shader, or a caller's own objects)
-			const uint64_t vertex = desc.vertexId & ~static_cast<uint64_t>(MODEL_VARIANT_ID);
+			const uint64_t vertex = desc.vertexId & ~static_cast<uint64_t>(MODEL_VARIANT_ID), pixel = desc.pixelId & ~static_cast<uint64_t>(MODEL_VARIANT_ID);
 			return (vertex == 0 || store->shaders[vertex & slots].id == vertex) &&
-			       (desc.pixelId == 0 || store->shaders[desc.pixelId & slots].id == desc.pixelId) &&
+			       (pixel == 0 || store->shaders[pixel & slots].id == pixel) &&
 			       (desc.layoutId == 0 || store->layouts[desc.layoutId & slots].id == desc.layoutId);
 		},
 		[](const PipelineDesc &desc) { return HashDesc(&desc); },

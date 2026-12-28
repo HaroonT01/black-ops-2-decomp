@@ -31,6 +31,7 @@ bool CreateContext(CommandContext *context, Device *device, Resources *resources
 	context->resources = resources;
 	context->kind = kind;
 	context->ringSize = ringSize != 0 ? ringSize : 4ull << 20;
+	context->frame = UINT32_MAX;
 	context->alignment = device->properties.limits.minUniformBufferOffsetAlignment;
 	if (context->alignment < device->properties.limits.minStorageBufferOffsetAlignment)  // (powers of two, both)
 		context->alignment = device->properties.limits.minStorageBufferOffsetAlignment;
@@ -59,6 +60,8 @@ bool CreateContext(CommandContext *context, Device *device, Resources *resources
 			DestroyContext(context);
 			return false;
 		}
+		context->made[slot][0] = context->commands[slot];
+		context->madeCount[slot] = 1;
 	}
 	return true;
 }
@@ -73,6 +76,8 @@ void DestroyContext(CommandContext *context)
 		ConstantRing *ring = &context->rings[slot];
 		for (uint32_t i = 0; i < ring->count; ++i)
 			DestroyBuffer(context->resources, &ring->buffers[i]);
+		for (uint32_t i = 0; i < context->sets[slot].count; ++i)
+			device->vk.DestroyDescriptorPool(device->handle, context->sets[slot].pools[i], nullptr);  // and every set from it
 		if (context->pools[slot] != VK_NULL_HANDLE)
 			device->vk.DestroyCommandPool(device->handle, context->pools[slot], nullptr);  // frees its command buffer
 	}
@@ -84,11 +89,42 @@ VkCommandBuffer BeginContext(CommandContext *context, uint32_t slot, const PassF
 	if (context->recording || slot >= FRAME_SLOTS)
 		return VK_NULL_HANDLE;
 	const Device *device = context->device;
-	if (device->vk.ResetCommandPool(device->handle, context->pools[slot], 0) != VK_SUCCESS)
-		return VK_NULL_HANDLE;
-	ConstantRing *ring = &context->rings[slot];
-	ring->current = 0;
-	ring->used = 0;
+	if (context->kind == CONTEXT_DEFERRED && context->frame == device->frameNumber && context->slot == slot)
+	{
+		const uint32_t next = ++context->recordings;
+		if (next == CONTEXT_MAX_RECORDINGS)
+		{
+			--context->recordings;
+			return VK_NULL_HANDLE;
+		}
+		if (next == context->madeCount[slot])
+		{
+			VkCommandBufferAllocateInfo allocate = {};
+			allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+			allocate.commandPool = context->pools[slot];
+			allocate.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+			allocate.commandBufferCount = 1;
+			if (device->vk.AllocateCommandBuffers(device->handle, &allocate, &context->made[slot][next]) != VK_SUCCESS)
+				return VK_NULL_HANDLE;
+			++context->madeCount[slot];
+		}
+		context->commands[slot] = context->made[slot][next];
+	}
+	else
+	{
+		if (device->vk.ResetCommandPool(device->handle, context->pools[slot], 0) != VK_SUCCESS)
+			return VK_NULL_HANDLE;
+		context->recordings = 0;
+		context->commands[slot] = context->made[slot][0];
+		ConstantRing *ring = &context->rings[slot];
+		ring->current = 0;
+		ring->used = 0;
+		SetPools &sets = context->sets[slot];
+		for (uint32_t i = 0; i < sets.count && i <= sets.current; ++i)
+			device->vk.ResetDescriptorPool(device->handle, sets.pools[i], 0);
+		sets.current = sets.used = 0;
+	}
+	context->frame = device->frameNumber;
 	context->pendingCount = 0;
 	context->indirectDraws = 0;
 	++context->epoch;
@@ -184,6 +220,46 @@ bool AllocateConstants(CommandContext *context, VkDeviceSize size, Constants *co
 		++ring->current;
 		ring->used = 0;
 	}
+}
+
+VkDescriptorSet AllocateSet(CommandContext *context, VkDescriptorSetLayout layout)
+{
+	const Device *device = context->device;
+	SetPools &sets = context->sets[context->slot];
+	if (!context->recording)
+		return VK_NULL_HANDLE;
+	if (sets.count != 0 && sets.used == SET_FIRST_POOL << sets.current)
+	{
+		++sets.current;
+		sets.used = 0;
+	}
+	if (sets.current == sets.count)
+	{
+		if (sets.count == SET_MAX_POOLS)
+			return VK_NULL_HANDLE;
+		// room for any mix of the draws' sets (4 constant buffers, the camera, 16 textures, the records) and the compute ones (3 buffers)
+		const uint32_t size = SET_FIRST_POOL << sets.count;
+		const VkDescriptorPoolSize kinds[3] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, size * 5}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, size * 16},
+			{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, size * 3}};
+		VkDescriptorPoolCreateInfo info = {};
+		info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+		info.maxSets = size;
+		info.poolSizeCount = 3;
+		info.pPoolSizes = kinds;
+		if (device->vk.CreateDescriptorPool(device->handle, &info, nullptr, &sets.pools[sets.count]) != VK_SUCCESS)
+			return VK_NULL_HANDLE;
+		++sets.count;
+	}
+	VkDescriptorSetAllocateInfo allocate = {};
+	allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+	allocate.descriptorPool = sets.pools[sets.current];
+	allocate.descriptorSetCount = 1;
+	allocate.pSetLayouts = &layout;
+	VkDescriptorSet set = VK_NULL_HANDLE;
+	if (device->vk.AllocateDescriptorSets(device->handle, &allocate, &set) != VK_SUCCESS)
+		return VK_NULL_HANDLE;
+	++sets.used;
+	return set;
 }
 
 }  // namespace gfx

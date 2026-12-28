@@ -65,7 +65,70 @@ ShaderBindings PipelineShaderBindings()
 	bindings.samplerBinding = 0;
 	bindings.cameraBinding = PIPELINE_CAMERA_BINDING;
 	bindings.modelBinding = PIPELINE_MODEL_BINDING;
+	bindings.allSet = PIPELINE_ALL_SET;
 	return bindings;
+}
+
+// Set 2: every image and every sampler. False when the device won't make it: draws then bind their own.
+static bool CreateAllResources(PipelineLayout *layout)
+{
+	Device *device = layout->device;
+	VkDescriptorSetLayoutBinding bindings[2] = {};
+	bindings[0].binding = 0;
+	bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+	bindings[0].descriptorCount = ALL_IMAGES;
+	bindings[1].binding = 1;
+	bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+	bindings[1].descriptorCount = SAMPLER_MAX_UNIQUE;
+	bindings[0].stageFlags = bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+	const VkDescriptorBindingFlags flags[2] = {
+		VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT,
+		VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT};
+	VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo = {};
+	flagsInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+	flagsInfo.bindingCount = 2;
+	flagsInfo.pBindingFlags = flags;
+	VkDescriptorSetLayoutCreateInfo info = {};
+	info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+	info.pNext = &flagsInfo;
+	info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+	info.bindingCount = 2;
+	info.pBindings = bindings;
+	const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, ALL_IMAGES}, {VK_DESCRIPTOR_TYPE_SAMPLER, SAMPLER_MAX_UNIQUE}};
+	VkDescriptorPoolCreateInfo poolInfo = {};
+	poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+	poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+	poolInfo.maxSets = 1;
+	poolInfo.poolSizeCount = 2;
+	poolInfo.pPoolSizes = sizes;
+	VkDescriptorSetAllocateInfo allocate = {};
+	allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+	allocate.descriptorSetCount = 1;
+	if (device->vk.CreateDescriptorSetLayout(device->handle, &info, nullptr, &layout->all) != VK_SUCCESS
+		|| device->vk.CreateDescriptorPool(device->handle, &poolInfo, nullptr, &layout->allPool) != VK_SUCCESS)
+		return false;
+	allocate.descriptorPool = layout->allPool;
+	allocate.pSetLayouts = &layout->all;
+	if (device->vk.AllocateDescriptorSets(device->handle, &allocate, &layout->images.set) != VK_SUCCESS)
+		return false;
+	VkDescriptorImageInfo samplers[SAMPLER_MAX_UNIQUE] = {}, none = {};
+	for (uint32_t i = 0; i < layout->samplers->uniqueCount; ++i)
+		samplers[i].sampler = layout->samplers->unique[i];
+	VkWriteDescriptorSet writes[2] = {};
+	writes[0].sType = writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	writes[0].dstSet = writes[1].dstSet = layout->images.set;
+	writes[0].descriptorCount = 1;
+	writes[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+	writes[0].pImageInfo = &none;  // place 0
+	writes[1].dstBinding = 1;
+	writes[1].descriptorCount = layout->samplers->uniqueCount;
+	writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+	writes[1].pImageInfo = samplers;
+	device->vk.UpdateDescriptorSets(device->handle, 2, writes, 0, nullptr);
+	layout->images.device = device;
+	layout->images.used = 1;
+	device->useRecords = true;
+	return true;
 }
 
 bool CreatePipelineLayout(PipelineLayout *layout, Device *device, const SamplerTable *samplers, const CameraLatch *latch)
@@ -74,37 +137,36 @@ bool CreatePipelineLayout(PipelineLayout *layout, Device *device, const SamplerT
 	layout->device = device;
 	layout->samplers = samplers;
 	layout->latch = latch;
-	VkDescriptorSetLayoutBinding pushed[PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES + 2] = {};
+	VkDescriptorSetLayoutBinding drawn[PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES + 2] = {};
 	for (uint32_t i = 0; i < PIPELINE_CONSTANT_BUFFERS; ++i)
 	{
-		pushed[i].binding = i;
-		pushed[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-		pushed[i].descriptorCount = 1;
-		pushed[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+		drawn[i].binding = i;
+		drawn[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+		drawn[i].descriptorCount = 1;
+		drawn[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 	}
 	for (uint32_t i = 0; i < PIPELINE_TEXTURES; ++i)
 	{
-		VkDescriptorSetLayoutBinding &binding = pushed[PIPELINE_CONSTANT_BUFFERS + i];
+		VkDescriptorSetLayoutBinding &binding = drawn[PIPELINE_CONSTANT_BUFFERS + i];
 		binding.binding = PIPELINE_TEXTURE_BINDING + i;
 		binding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 		binding.descriptorCount = 1;
 		binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 	}
-	VkDescriptorSetLayoutBinding &camera = pushed[PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES];
+	VkDescriptorSetLayoutBinding &camera = drawn[PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES];
 	camera.binding = PIPELINE_CAMERA_BINDING;
 	camera.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 	camera.descriptorCount = 1;
 	camera.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-	VkDescriptorSetLayoutBinding &records = pushed[PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES + 1];
+	VkDescriptorSetLayoutBinding &records = drawn[PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES + 1];
 	records.binding = PIPELINE_MODEL_BINDING;
 	records.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 	records.descriptorCount = 1;
-	records.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+	records.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 	VkDescriptorSetLayoutCreateInfo info = {};
 	info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-	info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
 	info.bindingCount = PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES + 2;
-	info.pBindings = pushed;
+	info.pBindings = drawn;
 	VkDescriptorSetLayoutBinding sampled[PIPELINE_SAMPLERS] = {};
 	for (uint32_t i = 0; i < PIPELINE_SAMPLERS; ++i)
 	{
@@ -117,16 +179,21 @@ bool CreatePipelineLayout(PipelineLayout *layout, Device *device, const SamplerT
 	samplerInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
 	samplerInfo.bindingCount = PIPELINE_SAMPLERS;
 	samplerInfo.pBindings = sampled;
-	if (device->vk.CreateDescriptorSetLayout(device->handle, &info, nullptr, &layout->pushed) != VK_SUCCESS
+	if (device->vk.CreateDescriptorSetLayout(device->handle, &info, nullptr, &layout->drawn) != VK_SUCCESS
 		|| device->vk.CreateDescriptorSetLayout(device->handle, &samplerInfo, nullptr, &layout->sampled) != VK_SUCCESS)
 	{
 		DestroyPipelineLayout(layout);
 		return false;
 	}
-	const VkDescriptorSetLayout sets[2] = {layout->pushed, layout->sampled};
+	if (device->allResources && !CreateAllResources(layout))
+	{
+		DestroyPipelineLayout(layout);
+		return false;
+	}
+	const VkDescriptorSetLayout sets[3] = {layout->drawn, layout->sampled, layout->all};
 	VkPipelineLayoutCreateInfo layoutInfo = {};
 	layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-	layoutInfo.setLayoutCount = 2;
+	layoutInfo.setLayoutCount = layout->all != VK_NULL_HANDLE ? 3 : 2;
 	layoutInfo.pSetLayouts = sets;
 	VkDescriptorPoolSize poolSize = {VK_DESCRIPTOR_TYPE_SAMPLER, SAMPLER_SET_CACHE * PIPELINE_SAMPLERS};
 	VkDescriptorPoolCreateInfo poolInfo = {};
@@ -150,10 +217,14 @@ void DestroyPipelineLayout(PipelineLayout *layout)
 		return;
 	if (layout->pool != VK_NULL_HANDLE)
 		device->vk.DestroyDescriptorPool(device->handle, layout->pool, nullptr);  // and every set from it
+	if (layout->allPool != VK_NULL_HANDLE)
+		device->vk.DestroyDescriptorPool(device->handle, layout->allPool, nullptr);
+	if (layout->all != VK_NULL_HANDLE)
+		device->vk.DestroyDescriptorSetLayout(device->handle, layout->all, nullptr);
 	if (layout->handle != VK_NULL_HANDLE)
 		device->vk.DestroyPipelineLayout(device->handle, layout->handle, nullptr);
-	if (layout->pushed != VK_NULL_HANDLE)
-		device->vk.DestroyDescriptorSetLayout(device->handle, layout->pushed, nullptr);
+	if (layout->drawn != VK_NULL_HANDLE)
+		device->vk.DestroyDescriptorSetLayout(device->handle, layout->drawn, nullptr);
 	if (layout->sampled != VK_NULL_HANDLE)
 		device->vk.DestroyDescriptorSetLayout(device->handle, layout->sampled, nullptr);
 	memset(layout, 0, sizeof(*layout));
@@ -223,30 +294,6 @@ VkDescriptorSet SamplerSetByIndex(PipelineLayout *layout, const uint8_t (&key)[P
 		return set;
 	}
 	return VK_NULL_HANDLE;
-}
-
-void PushConstantBuffer(const PipelineLayout *layout, VkCommandBuffer commands, uint32_t reg, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize range)
-{
-	VkDescriptorBufferInfo info = {buffer, offset, range};
-	VkWriteDescriptorSet write = {};
-	write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	write.dstBinding = reg;
-	write.descriptorCount = 1;
-	write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-	write.pBufferInfo = &info;
-	layout->device->vk.CmdPushDescriptorSetKHR(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout->handle, 0, 1, &write);
-}
-
-void PushTexture(const PipelineLayout *layout, VkCommandBuffer commands, uint32_t reg, VkImageView view, VkImageLayout imageLayout)
-{
-	VkDescriptorImageInfo info = {VK_NULL_HANDLE, view, imageLayout};
-	VkWriteDescriptorSet write = {};
-	write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	write.dstBinding = PIPELINE_TEXTURE_BINDING + reg;
-	write.descriptorCount = 1;
-	write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-	write.pImageInfo = &info;
-	layout->device->vk.CmdPushDescriptorSetKHR(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout->handle, 0, 1, &write);
 }
 
 void BindSamplerSet(const PipelineLayout *layout, VkCommandBuffer commands, VkDescriptorSet set)
@@ -521,8 +568,10 @@ bool CompileEngineShader(ShaderStore *store, const void *dxbc, size_t size, Shad
 {
 	const Host &host = store->device->host;
 	store->arena.used = 0;
+	ShaderBindings bindings = PipelineShaderBindings();
+	bindings.exactFloats = store->device->exactFloats;
 	ShaderResult result;
-	if (!DxbcToSpirv(dxbc, size, PipelineShaderBindings(), store->arena, result))
+	if (!DxbcToSpirv(dxbc, size, bindings, store->arena, result))
 	{
 		if (host.message != nullptr)
 			host.message(result.error != nullptr ? result.error : "a shader could not be compiled");
@@ -537,12 +586,14 @@ bool CompileEngineShader(ShaderStore *store, const void *dxbc, size_t size, Shad
 	if (!CreateShaderModule(store->device, result.words, result.wordCount, &shader->module))
 		return false;
 	shader->info = result.info;
-	// Keep normal draws on their original module. Only shaders reading a placement can benefit.
-	if (SupportsModelVariant(shader->info))
+	// The module for draws with a record (dxbc_spirv.h): every shader's where the device has arrays of every image, else the
+	// vertex shaders' that read a placement. Without one a shader's draws bind everything themselves.
+	const uint32_t kind = store->device->allResources ? SHADER_RECORDS : SHADER_MODELS;
+	if (kind == SHADER_RECORDS || SupportsModelVariant(shader->info))
 	{
 		store->arena.used = 0;
 		ShaderResult variant;
-		if (DxbcToSpirv(dxbc, size, PipelineShaderBindings(), store->arena, variant, true))
+		if (DxbcToSpirv(dxbc, size, bindings, store->arena, variant, kind))
 		{
 			VkShaderModule module;
 			if (CreateShaderModule(store->device, variant.words, variant.wordCount, &module))

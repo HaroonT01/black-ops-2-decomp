@@ -54,7 +54,7 @@ struct DrawBindings
 	uint32_t reference, mask;
 	VkDescriptorSet set;
 	// Actual set 0 values, including temporary model records. Reset with the recording.
-	bool descriptorsValid;
+	bool descriptorsValid, linked;  // (linked: its draws reach the rest through their records)
 	VkDescriptorBufferInfo buffers[PIPELINE_CONSTANT_BUFFERS], camera;
 	VkBuffer records;           // the storage buffer of model records
 	VkDescriptorImageInfo images[PIPELINE_TEXTURES];
@@ -68,7 +68,7 @@ struct DrawStats
 	uint32_t attempts, pipelineLookups, samplerLookups, dynamicWrites, vertexBinds, indexBinds;
 	uint32_t modelBatches, batchedModels;
 	uint32_t runs;  // draw commands recorded: draws with nothing bound between them are one in Vulkan (P0226)
-	uint32_t descriptorPushes, descriptorsWritten;
+	uint32_t descriptorSets, descriptorsWritten;
 
 	void Add(const DrawStats &other)
 	{
@@ -81,7 +81,7 @@ struct DrawStats
 		modelBatches += other.modelBatches;
 		batchedModels += other.batchedModels;
 		runs += other.runs;
-		descriptorPushes += other.descriptorPushes;
+		descriptorSets += other.descriptorSets;
 		descriptorsWritten += other.descriptorsWritten;
 	}
 };
@@ -138,6 +138,17 @@ struct PassState
 		VkDeviceSize offset;
 		unsigned char data[MODEL_BYTES];
 	} sharedRows;
+	// What the last draw with a record linked it to, for the next one that has the same (P0227)
+	struct
+	{
+		uint32_t epoch;
+		VkBuffer buffer;                 // everything of a draw is in one buffer
+		uint32_t table[TABLE_WORDS];
+		uint32_t tableRow;
+		uint32_t links[4];               // in the record `first` is at, when it is a draw's own
+		VkDeviceSize modelOffset;        // the cb3 upload copied into that record
+		VkDeviceSize recordOffset;       // 0: no such record (one is never at the buffer's start)
+	} linked;
 	VkCommandBuffer boundCommands;  // the command buffer boundPipeline was bound in
 	VkPipeline boundPipeline;
 	DrawBindings bound;

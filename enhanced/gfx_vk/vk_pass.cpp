@@ -129,14 +129,14 @@ void Move(PassState *state, Barriers *barriers, Image *owner, uint32_t mip, VkIm
 		}
 		else
 		{
-			if (local->current != to)
+			if (local->current != to || to == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)  // (a second copy waits for the first)
 				AddBarrier(barriers, owner, mip, local->current, to);
 			local->current = to;
 			return;
 		}
 	}
 	VkImageLayout &from = owner->mipLayouts[mip];
-	if (from == to)
+	if (from == to && to != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)  // (a second copy waits for the first)
 		return;
 	AddBarrier(barriers, owner, mip, from, to);
 	from = to;
@@ -151,6 +151,32 @@ void Record(PassState *state, Barriers *barriers)
 	dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
 	dependency.imageMemoryBarrierCount = barriers->count;
 	dependency.pImageMemoryBarriers = barriers->items;
+	VkMemoryBarrier2 all = {};
+	const uint32_t test = context->device->test;
+	for (uint32_t i = 0; i < barriers->count && (test & (TEST_WIDE_COLOR | TEST_WIDE_DEPTH | TEST_WIDE_INTO)) != 0; ++i)
+	{
+		VkImageMemoryBarrier2 &item = barriers->items[i];
+		const bool into = item.newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL || item.newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		const uint32_t kind = into ? TEST_WIDE_INTO : item.oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ? TEST_WIDE_COLOR
+			: item.oldLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ? TEST_WIDE_DEPTH : TEST_WIDE_INTO;
+		if ((test & kind) == 0)
+			continue;
+		item.srcStageMask = item.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+		item.srcAccessMask = item.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+	}
+	if (context->device->test & TEST_FULL_BARRIERS)
+	{
+		all.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+		all.srcStageMask = all.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+		all.srcAccessMask = all.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+		for (uint32_t i = 0; i < barriers->count; ++i)
+		{
+			barriers->items[i].srcStageMask = barriers->items[i].dstStageMask = all.srcStageMask;
+			barriers->items[i].srcAccessMask = barriers->items[i].dstAccessMask = all.srcAccessMask;
+		}
+		dependency.memoryBarrierCount = 1;
+		dependency.pMemoryBarriers = &all;
+	}
 	context->device->vk.CmdPipelineBarrier2(CurrentCommands(context), &dependency);
 	barriers->count = 0;
 }
@@ -162,10 +188,17 @@ bool SameSubresource(const TargetView *a, const TargetView *b)
 	return a != nullptr && b != nullptr && a->image != nullptr && a->image == b->image && a->mip == b->mip;
 }
 
+// A pass over a mip that an earlier pass drew waits for it, though the layout is the same: passes are only in order with
+// themselves. (What a worker meets first it can't know: ExecuteCommandList sees to it.)
 void ToAttachment(PassState *state, Barriers *barriers, TargetView *view)
 {
-	if (view != nullptr && view->image != nullptr)
-		Move(state, barriers, view->image, view->mip, AttachmentLayout(view->image));
+	if (view == nullptr || view->image == nullptr)
+		return;
+	const VkImageLayout to = AttachmentLayout(view->image);
+	if (CurrentLayout(state, view->image, view->mip) == to)
+		AddBarrier(barriers, view->image, view->mip, to, to);
+	else
+		Move(state, barriers, view->image, view->mip, to);
 }
 
 // A pass over `colors` and `depth`, each with its own clear (or the load its layout allows); records the barriers its
@@ -188,6 +221,7 @@ void BeginRendering(PassState *state, TargetView *const *colors, uint32_t colorC
 	ToAttachment(state, &barriers, depth);
 	Record(state, &barriers);
 
+	const bool late = context->device->test & TEST_LATE_CLEARS;
 	VkRenderingAttachmentInfo colorInfo[CONTEXT_MAX_COLOR_TARGETS] = {};
 	VkRenderingAttachmentInfo depthInfo = {}, stencilInfo = {};
 	uint32_t width = UINT32_MAX, height = UINT32_MAX;
@@ -199,7 +233,7 @@ void BeginRendering(PassState *state, TargetView *const *colors, uint32_t colorC
 			continue;  // an unbound slot: imageView stays null
 		info.imageView = AttachmentView(state, colors[i]);
 		info.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-		info.loadOp = clearColor[i] ? VK_ATTACHMENT_LOAD_OP_CLEAR : colorDefined[i] ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+		info.loadOp = clearColor[i] && !late ? VK_ATTACHMENT_LOAD_OP_CLEAR : colorDefined[i] ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 		info.clearValue.color = colorValue[i];
 		// the back buffer is the swapchain image, as large as the window now is: the engine's idea of its size (the
@@ -220,14 +254,14 @@ void BeginRendering(PassState *state, TargetView *const *colors, uint32_t colorC
 		depthInfo.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 		depthInfo.imageView = depth->view;
 		depthInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-		depthInfo.loadOp = (clearDepthFlags & CLEAR_DEPTH) ? VK_ATTACHMENT_LOAD_OP_CLEAR : depthDefined ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+		depthInfo.loadOp = (clearDepthFlags & CLEAR_DEPTH) && !late ? VK_ATTACHMENT_LOAD_OP_CLEAR : depthDefined ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		depthInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 		depthInfo.clearValue.depthStencil = depthValue;
 		rendering.pDepthAttachment = &depthInfo;
 		if (depth->aspect & VK_IMAGE_ASPECT_STENCIL_BIT)
 		{
 			stencilInfo = depthInfo;
-			stencilInfo.loadOp = (clearDepthFlags & CLEAR_STENCIL) ? VK_ATTACHMENT_LOAD_OP_CLEAR : depthDefined ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+			stencilInfo.loadOp = (clearDepthFlags & CLEAR_STENCIL) && !late ? VK_ATTACHMENT_LOAD_OP_CLEAR : depthDefined ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 			rendering.pStencilAttachment = &stencilInfo;
 		}
 		width = depth->width < width ? depth->width : width;
@@ -238,6 +272,28 @@ void BeginRendering(PassState *state, TargetView *const *colors, uint32_t colorC
 	rendering.renderArea.extent.width = width;
 	rendering.renderArea.extent.height = height;
 	context->device->vk.CmdBeginRendering(CurrentCommands(context), &rendering);
+	if (late)
+	{
+		VkClearAttachment clears[CONTEXT_MAX_COLOR_TARGETS + 1] = {};
+		uint32_t count = 0;
+		for (uint32_t i = 0; i < colorCount; ++i)
+			if (colors[i] != nullptr && clearColor[i])
+			{
+				clears[count].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+				clears[count].colorAttachment = i;
+				clears[count++].clearValue.color = colorValue[i];
+			}
+		if (depth != nullptr && clearDepthFlags != 0)
+		{
+			clears[count].aspectMask = (clearDepthFlags & CLEAR_DEPTH ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) |
+				(clearDepthFlags & CLEAR_STENCIL ? depth->aspect & VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+			clears[count].clearValue.depthStencil = depthValue;
+			count += clears[count].aspectMask != 0;
+		}
+		const VkClearRect whole = {rendering.renderArea, 0, 1};
+		if (count != 0)
+			context->device->vk.CmdClearAttachments(CurrentCommands(context), count, clears, 1, &whole);
+	}
 	++state->passes;
 }
 
@@ -857,7 +913,8 @@ void ExecuteCommandList(PassState *immediate, PassState *worker)
 	{
 		const LocalLayout &local = worker->local[i];
 		VkImageLayout &now = local.owner->mipLayouts[local.mip];
-		if (now != local.first)
+		// (written before and again: in order only with a barrier, though the layout is the same)
+		if (now != local.first || local.first == AttachmentLayout(local.owner) || local.first == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
 		{
 			if (barriers.count == MAX_BARRIERS)
 				Record(immediate, &barriers);

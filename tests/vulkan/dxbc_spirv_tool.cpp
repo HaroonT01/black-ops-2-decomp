@@ -15,7 +15,7 @@ int main(int argc, char **argv)
 	if (argc < 3)
 		return 2;
 	std::vector<uint8_t> memory(16u << 20);
-	const gfx::ShaderBindings bindings = {0, 0, 1, 0, 1, 32, 20};  // with the camera block, as the game compiles them
+	const gfx::ShaderBindings bindings = {0, 0, 1, 0, 1, 32, 20, 21};  // with the camera block, as the game compiles them
 	int failures = 0;
 	for (int i = 2; i < argc; ++i)
 	{
@@ -43,22 +43,28 @@ int main(int argc, char **argv)
 		if (!o || fwrite(result.words, 4, result.wordCount, o) != result.wordCount)
 			return 2;
 		fclose(o);
-		if (gfx::SupportsModelVariant(result.info))
-		{
+		// the variants a draw's records go with, checked by spirv-val too
+		const auto also = [&](uint32_t variant, const char *extension) {
 			arena.used = 0;
-			gfx::ShaderResult variant;
-			if (!gfx::DxbcToSpirv(data.data(), data.size(), bindings, arena, variant, true))
+			gfx::ShaderResult other;
+			if (!gfx::DxbcToSpirv(data.data(), data.size(), bindings, arena, other, variant))
 			{
-				printf("error %s.model %u %s\n", name.c_str(), variant.errorToken, variant.error);
-				++failures;
-				continue;
+				printf("error %s%s %u %s\n", name.c_str(), extension, other.errorToken, other.error);
+				return false;
 			}
-			FILE *model = fopen((out + ".model").c_str(), "wb");
-			if (!model || fwrite(variant.words, 4, variant.wordCount, model) != variant.wordCount)
-				return 2;
-			fclose(model);
-			printf("model %s\n", name.c_str());
+			FILE *file = fopen((out + extension).c_str(), "wb");
+			if (!file || fwrite(other.words, 4, other.wordCount, file) != other.wordCount)
+				exit(2);
+			fclose(file);
+			return true;
+		};
+		if ((gfx::SupportsModelVariant(result.info) && !also(gfx::SHADER_MODELS, ".model")) || !also(gfx::SHADER_RECORDS, ".records"))
+		{
+			++failures;
+			continue;
 		}
+		if (gfx::SupportsModelVariant(result.info))
+			printf("model %s\n", name.c_str());
 		printf("ok %s %s %u\n", name.c_str(), result.info.stage == gfx::SHADER_STAGE_VERTEX ? "vs" : "ps", result.wordCount);
 	}
 	return failures ? 1 : 0;

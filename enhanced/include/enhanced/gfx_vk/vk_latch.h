@@ -23,6 +23,8 @@ struct CameraLatch
 	Buffer live;        // the mouse's totals (CameraLatchLive), in memory the CPU caches: written at every mouse report
 	VkDescriptorSetLayout setLayout;
 	VkPipelineLayout layout;
+	VkDescriptorPool pool;
+	VkDescriptorSet sets[FRAME_SLOTS];  // each frame slot's, written once: its buffers stay where they are
 	VkPipeline pipeline;  // null: no compute on the renderer's queue, CAMERA_LATCH_GPU isn't to be had
 	// the frame being recorded
 	uint32_t mode;        // CameraLatchMode

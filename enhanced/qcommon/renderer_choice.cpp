@@ -13,7 +13,11 @@
 #if defined(T6_STORE)
 #include "enhanced/enhanced_files.h"
 #include "enhanced/renderer_choice.h"
+#include "enhanced/win_quit.h"
 #include "universal/dvar.h"
+#ifdef T6_EXPLICIT
+#include "enhanced/gfx_vk/vk_renderer.h"
+#endif
 #include <windows.h>
 
 #if defined(T6_D3D12)
@@ -59,6 +63,7 @@ void Renderer_RegisterChoice()
 {
 	if (choice.renderer)
 		return;
+	Quit_Prepare();  // P0231: here because every game and renderer starts with this
 	const HMODULE dll = GetModuleHandleW(T6_ENHANCED_DLL);
 	const unsigned *available = dll ? reinterpret_cast<const unsigned *>(GetProcAddress(dll, "t6_renderers")) : nullptr;
 	choice.available = available ? *available : 0;
@@ -89,7 +94,14 @@ void Renderer_RegisterChoice()
 
 void Renderer_FrameDone()
 {
-	if (choice.frames > FRAMES_TO_TRUST || !choice.renderer || !choice.available || ++choice.frames <= FRAMES_TO_TRUST)
+	if (choice.frames > FRAMES_TO_TRUST || !choice.renderer || !choice.available)
+		return;
+#ifdef T6_EXPLICIT
+	// frames that reached the screen: the game goes on counting its own when the renderer has stopped (P0228)
+	if (gfx::g_renderer == nullptr || gfx::g_renderer->framesShown <= FRAMES_TO_TRUST)
+		return;
+#endif
+	if (++choice.frames <= FRAMES_TO_TRUST)
 		return;
 	wchar_t path[520];
 	if (StartingPath(path))

@@ -233,6 +233,7 @@ Image *CreateEngineTextureView(TextureStore *store, Image *source, uint32_t dxgi
 		return nullptr;
 	*image = *owner;
 	image->memory = Allocation();
+	image->place = 0;
 	image->targetView = ViewHandle{};
 	image->pending = false;
 	image->owner = owner;

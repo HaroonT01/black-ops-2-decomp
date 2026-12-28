@@ -445,9 +445,12 @@ bool CreateImage(Resources *resources, const ImageDesc *desc, Image *image)
 	}
 	const D3D12_RESOURCE_STATES first = desc->usage & IMAGE_DEPTH_TARGET ? D3D12_RESOURCE_STATE_DEPTH_WRITE
 		: target ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_COPY_DEST;
+	// What a target is cleared to, for the driver's fast clears: always zeros in this engine, depth being reversed (P0229).
+	D3D12_CLEAR_VALUE cleared = {};
+	cleared.Format = image->format;
 	if (needed.SizeInBytes == UINT64_MAX ||
 	    !Allocate(resources->allocator, target ? MEMORY_TARGETS : MEMORY_TEXTURES, needed.SizeInBytes, needed.Alignment, &image->memory) ||
-	    FAILED(device->CreatePlacedResource(image->memory.memory, image->memory.offset, &info, first, nullptr, __uuidof(ID3D12Resource),
+	    FAILED(device->CreatePlacedResource(image->memory.memory, image->memory.offset, &info, first, target ? &cleared : nullptr, __uuidof(ID3D12Resource),
 	        reinterpret_cast<void **>(&image->handle))))
 	{
 		Free(resources->allocator, &image->memory);

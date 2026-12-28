@@ -185,7 +185,8 @@ streaming budgets.
   - GPU time by part of the frame: done (P0222).
   - Animated models bent by the GPU: done (P0223, docs/gpu-skinning.md).
   - Models and props that keep their detail by their size on the screen: done (P0224, `r_lodDistance`).
-  - Shared geometry buffers and draw lists: done (P0226). Next: every texture and material value within a draw's reach.
+  - Shared geometry buffers and draw lists: done (P0226). Every texture and material value within a draw's reach: done in Vulkan
+    (P0227); Direct3D 12 next, with its merged draws.
   - Textures sharp at a slant (16x anisotropic) and at full size: done (P0225).
   - Next: fades between a model's versions, against what pop-in is left;
     then the GPU choosing what to draw, in big batches; then the post effects in compute, overlapping the frame's other work.

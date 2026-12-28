@@ -257,6 +257,44 @@ VkDeviceSize StagingAlignment(const Image *image)
 	return alignment;
 }
 
+bool IsInteger(VkFormat format)
+{
+	switch (format)
+	{
+	case VK_FORMAT_R32G32B32A32_UINT: case VK_FORMAT_R32G32B32A32_SINT: case VK_FORMAT_R32G32B32_UINT: case VK_FORMAT_R32G32B32_SINT:
+	case VK_FORMAT_R16G16B16A16_UINT: case VK_FORMAT_R16G16B16A16_SINT: case VK_FORMAT_R32G32_UINT: case VK_FORMAT_R32G32_SINT:
+	case VK_FORMAT_A2B10G10R10_UINT_PACK32: case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_R8G8B8A8_SINT: case VK_FORMAT_R16G16_UINT:
+	case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R32_UINT: case VK_FORMAT_R32_SINT: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8_SINT:
+	case VK_FORMAT_R16_UINT: case VK_FORMAT_R16_SINT: case VK_FORMAT_R8_UINT: case VK_FORMAT_R8_SINT:
+		return true;
+	default:
+		return false;
+	}
+}
+
+// The formats a view of a *_TYPELESS image can have: its own, and those of the entries up to the next family's that a
+// shader reads as floats (the only way the engine's do: DeclareTexture in dxbc_spirv.cpp).
+enum : uint32_t { MAX_FAMILY = 8 };
+uint32_t FormatFamily(uint32_t dxgiFormat, VkFormat *family)
+{
+	uint32_t count = 0;
+	bool inside = false;
+	for (const FormatEntry &entry : FORMATS)
+	{
+		if (entry.flags & FORMAT_TYPELESS)
+			inside = entry.dxgi == dxgiFormat;
+		if (!inside)
+			continue;
+		bool known = false;
+		for (uint32_t i = 0; i < count; ++i)
+			known = known || family[i] == entry.format;
+		if (!known && count < MAX_FAMILY && !(entry.flags & FORMAT_DEPTH) && !IsInteger(entry.format) &&
+			entry.format != VK_FORMAT_B10G11R11_UFLOAT_PACK32)  // (which stands alone)
+			family[count++] = entry.format;
+	}
+	return count;
+}
+
 }  // namespace
 
 bool DescribeDxgiFormat(uint32_t dxgiFormat, FormatInfo *info)
@@ -480,6 +518,29 @@ bool CreateImage(Resources *resources, const ImageDesc *desc, Image *image)
 		info.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
 	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 	info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	// the formats its views can have, so that the driver knows what it may compress (P0235)
+	VkFormat family[MAX_FAMILY];
+	VkImageFormatListCreateInfo formats = {};
+	formats.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO;
+	formats.pViewFormats = family;
+	if (info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)
+	{
+		formats.viewFormatCount = FormatFamily(desc->dxgiFormat, family);
+		info.pNext = &formats;
+	}
+	VkImageCompressionControlEXT uncompressed = {};
+	uncompressed.sType = VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT;
+	uncompressed.flags = VK_IMAGE_COMPRESSION_DISABLED_EXT;
+	if (device->host.test & TEST_UNCOMPRESSED && desc->usage & (IMAGE_COLOR_TARGET | IMAGE_DEPTH_TARGET))
+	{
+		if (device->compressionControl)
+		{
+			uncompressed.pNext = info.pNext;
+			info.pNext = &uncompressed;
+		}
+		else if (!image->info.depth && Supports(device, image->format, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) && info.samples == VK_SAMPLE_COUNT_1_BIT)
+			info.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+	}
 	image->desc.width = info.extent.width;
 	image->desc.height = info.extent.height;
 	image->desc.depth = info.extent.depth;
@@ -491,9 +552,20 @@ bool CreateImage(Resources *resources, const ImageDesc *desc, Image *image)
 		Message(resources, "Vulkan: an image could not be created");
 		return false;
 	}
-	VkMemoryRequirements requirements;
-	device->vk.GetImageMemoryRequirements(device->handle, image->handle, &requirements);
-	if (!Allocate(resources->allocator, &requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &image->memory))
+	// a target's memory is its own, and so is any image's whose driver needs that (P0235; a device has only so many allocations)
+	VkMemoryDedicatedRequirements own = {};
+	own.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS;
+	VkMemoryRequirements2 wanted = {};
+	wanted.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
+	wanted.pNext = &own;
+	VkImageMemoryRequirementsInfo2 which = {};
+	which.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2;
+	which.image = image->handle;
+	device->vk.GetImageMemoryRequirements2(device->handle, &which, &wanted);
+	const VkMemoryRequirements &requirements = wanted.memoryRequirements;
+	const bool alone = desc->usage & (IMAGE_COLOR_TARGET | IMAGE_DEPTH_TARGET) || own.requiresDedicatedAllocation;
+	if (!(alone && AllocateDedicated(resources->allocator, &requirements, image->handle, &image->memory)) &&
+		(own.requiresDedicatedAllocation || !Allocate(resources->allocator, &requirements, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &image->memory)))
 	{
 		device->vk.DestroyImage(device->handle, image->handle, nullptr);
 		memset(image, 0, sizeof(*image));
@@ -541,6 +613,11 @@ void DestroyImage(Resources *resources, Image *image)
 	if (image->pending)
 		FlushUploads(resources);
 	const Device *device = resources->device;
+	if (image->place != 0 && resources->places != nullptr && resources->places->device != nullptr)
+	{
+		Lock places(&resources->places->lock);
+		resources->places->free[resources->places->freeCount++] = image->place;
+	}
 	if (image->owner != nullptr)
 	{
 		// a view of another image: the image and its memory are the owner's

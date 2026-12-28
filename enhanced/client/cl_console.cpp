@@ -84,19 +84,21 @@ const dvar_t *con_outputSliderColor;
 const dvar_t *con_outputWindowColor;
 const dvar_t *con_matchPrefixOnly;
 
-static const dvar_t *Con_RegisterColor(const char *dvarName, unsigned char r, unsigned char g, unsigned char b,
-                                       unsigned char a, const char *description)
+// Four floats, as the console reads them (Dvar_GetVec4): registered as a colour of four bytes they read as clear, and
+// nothing was drawn behind the text (P0230).
+static const dvar_t *Con_RegisterColor(const char *dvarName, float r, float g, float b, float a, const char *description)
 {
 	DvarValue value = {};
-	value.color[0] = r;
-	value.color[1] = g;
-	value.color[2] = b;
-	value.color[3] = a;
+	value.vector[0] = r;
+	value.vector[1] = g;
+	value.vector[2] = b;
+	value.vector[3] = a;
 	DvarLimits domain = {};
+	domain.vector.max = 1.0f;
 	dvar_t *dvar = Dvar_FindMalleableVar(dvarName);
 	if (!dvar)
-		return Dvar_RegisterNew(dvarName, DVAR_TYPE_COLOR, 0, value, domain, description);
-	Dvar_Reregister(dvar, dvarName, DVAR_TYPE_COLOR, 0, value, domain, description);
+		return Dvar_RegisterNew(dvarName, DVAR_TYPE_FLOAT_4, 0, value, domain, description);
+	Dvar_Reregister(dvar, dvarName, DVAR_TYPE_FLOAT_4, 0, value, domain, description);
 	return dvar;
 }
 
@@ -106,15 +108,15 @@ void Con_RegisterDvars_Enhanced()
 		return;
 	con_matchPrefixOnly = _Dvar_RegisterBool("con_matchPrefixOnly", true, 0,
 	                                         "Only match the prefix when listing matching Dvars");
-	con_inputBoxColor = Con_RegisterColor("con_inputBoxColor", 64, 64, 51, 255,              // 0.25 0.25 0.2 1
+	con_inputBoxColor = Con_RegisterColor("con_inputBoxColor", 0.25f, 0.25f, 0.2f, 1.0f,
 	                                      "Color of the console input box");
-	con_inputHintBoxColor = Con_RegisterColor("con_inputHintBoxColor", 102, 102, 89, 255,  // 0.4 0.4 0.35 1
+	con_inputHintBoxColor = Con_RegisterColor("con_inputHintBoxColor", 0.4f, 0.4f, 0.35f, 1.0f,
 	                                          "Color of the console input hint box");
-	con_outputBarColor = Con_RegisterColor("con_outputBarColor", 255, 255, 242, 153,       // 1 1 0.95 0.6
+	con_outputBarColor = Con_RegisterColor("con_outputBarColor", 1.0f, 1.0f, 0.95f, 0.6f,
 	                                       "Color of the console output slider bar");
-	con_outputSliderColor = Con_RegisterColor("con_outputSliderColor", 38, 38, 26, 153,    // 0.15 0.15 0.1 0.6
+	con_outputSliderColor = Con_RegisterColor("con_outputSliderColor", 0.15f, 0.15f, 0.1f, 0.6f,
 	                                          "Color of the console slider");
-	con_outputWindowColor = Con_RegisterColor("con_outputWindowColor", 89, 89, 77, 191,    // 0.35 0.35 0.3 0.75
+	con_outputWindowColor = Con_RegisterColor("con_outputWindowColor", 0.35f, 0.35f, 0.3f, 0.75f,
 	                                          "Color of the console output");
 }
 

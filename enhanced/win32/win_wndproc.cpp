@@ -8,6 +8,7 @@
 #define T6_SOURCE "win32/win_wndproc.cpp"
 #ifdef T6_STORE
 #include <cstring>
+#include "enhanced/win_quit.h"
 #include "gfx_d3d/r_dx.h"
 #include "gfx_d3d/r_vidconfig.h"
 #include "universal/dvar.h"
@@ -226,6 +227,7 @@ LRESULT WINAPI MainWndProc(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam)
         }
         break;
     case WM_CLOSE:
+        Quit_Watch();  // P0231
         Cbuf_AddText(primaryLocalClient,"quit\n");
         return 0;
     case WM_QUERYENDSESSION:
@@ -234,7 +236,10 @@ LRESULT WINAPI MainWndProc(HWND hWnd,UINT uMsg,WPARAM wParam,LPARAM lParam)
         break;
     case WM_ENDSESSION:
         if(lParam==ENDSESSION_CLOSEAPP)
+        {
+            Quit_Watch();  // P0231
             Com_Quit_f();
+        }
         break;
     case WM_SETCURSOR:
         if(static_cast<short>(lParam)!=HTCLIENT)

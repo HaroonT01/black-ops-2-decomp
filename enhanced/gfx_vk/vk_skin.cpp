@@ -206,8 +206,9 @@ void RecordSkinning(ModelSkinner *skinner, SkinFrame *frame, CommandContext *con
 				const SkinJob &job = frame->jobs[i];
 				if (job.page != page)
 				{
+					if (!BindSkinPage(context, commands, &skinner->pipeline, &skinner->pages[job.page].buffer, palette, boneBytes, out))
+						break;
 					page = job.page;
-					BindSkinPage(device, commands, &skinner->pipeline, &skinner->pages[page].buffer, palette, boneBytes, out);
 				}
 				DispatchSkinJob(device, commands, &skinner->pipeline, job);
 			}
