@@ -1,9 +1,9 @@
 // Between the game's mixer and the sound device (P0201). No Windows calls, no locks and no allocation: neither thread
 // ever waits for the other here.
 //
-// XAudio2 was given up to six blocks ahead, 32 ms, whatever the device. Here two wait, 10.7 ms: one being played and
-// one ready. If the mixer turns out not to keep up with that (a gap in the sound), one more is allowed for as long as
-// this device is open, up to the original's six.
+// XAudio2 was given 32 ms ahead, whatever the device. Here two blocks wait, 2.7 ms: one being played and one ready. If
+// the mixer turns out not to keep up with that (a gap in the sound), twice as many are allowed for as long as this
+// device is open, up to the original's 32 ms.
 #ifdef T6_STORE
 #include "sound/sound_output.h"
 #ifdef __AVX2__
@@ -14,8 +14,8 @@ namespace {
 
 enum
 {
-	FRAMES = 16 * SOUND_BLOCK,  // room for what waits, what the filter still needs, and to spare
-	ROOM = FRAMES - 2 * SOUND_BLOCK,
+	FRAMES = 64 * SOUND_BLOCK,  // room for what waits, what the filter still needs, and to spare
+	ROOM = FRAMES - 512,
 	RAMP = 128,         // 48 kHz frames over which sound comes back after a gap
 	HITCH_MS = 50,      // a longer gap is the game standing still, which no queue would have helped
 	OUT_CHANNELS = 32,
@@ -182,8 +182,9 @@ void EndGap()
 {
 	if (s_gap > 0 && s_gap < s_hitch && s_blocks < SOUND_BLOCKS_MOST)
 	{
-		++s_blocks;
-		SoundOutput_GiveBack(1);
+		const int more = s_blocks < SOUND_BLOCKS_MOST - s_blocks ? s_blocks : SOUND_BLOCKS_MOST - s_blocks;
+		s_blocks += more;
+		SoundOutput_GiveBack(more);
 	}
 	s_gap = 0;
 }
@@ -325,6 +326,11 @@ void SoundQueue_Render(void *out, int frames, int missing, const AudioDevice *de
 
 void SoundQueue_Skip(int frames)
 {
+	if (s_blocks < SOUND_BLOCKS_MOST)  // nobody waits for it, and this thread only looks now and then
+	{
+		SoundOutput_GiveBack(SOUND_BLOCKS_MOST - s_blocks);
+		s_blocks = SOUND_BLOCKS_MOST;
+	}
 	const int waiting = static_cast<int>(Load(s_written) - s_read);
 	Advance(s_read + (frames < waiting ? frames : waiting));
 }

@@ -21066,3 +21066,47 @@ t6zm_msstore	14040A7A0	function	UI_GetMapLevelshot	?UI_GetMapLevelshot@@YAPEAUMa
 t6mp_msstore	14043A6D0	function	Int_Parse	?Int_Parse@@YAHPEAPEBDPEAH@Z	ui/ui_utils.cpp	callee	CoDMP_X360 8268E380. Com_ParseOnLine followed by atoi and an integer store. The menu script interpreter calls it at MP 1403FE72A.	high
 t6zm_msstore	14043BA80	function	Int_Parse	?Int_Parse@@YAHPEAPEBDPEAH@Z	ui/ui_utils.cpp	callee	CoDMP_X360 8268E380. Com_ParseOnLine followed by atoi and an integer store. The menu script interpreter calls it at MP 1403FE72A.	high
 t6sp_msstore	1403CDCD0	function	Int_Parse	?Int_Parse@@YAHPEAPEBDPEAH@Z	ui/ui_utils.cpp	callee	CoDMP_X360 8268E380. Com_ParseOnLine followed by atoi and an integer store. The menu script interpreter calls it at MP 1403FE72A.	high
+t6mp_msstore	140565AC0	function	SD_MixThread	?SD_MixThread@@YAXXZ	sound/sd_output_xa2.cpp	structure	name made up: the thread that mixes: while g_sd_threadRun, finishes stopped voices, and with fewer than 6 blocks flying mixes the 100 voices, the reverb and the master and submits 256 frames of 5.1 sound	high
+t6zm_msstore	140566E20	function	SD_MixThread	?SD_MixThread@@YAXXZ	sound/sd_output_xa2.cpp	caller	Store MP 140565AC0: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	1404EFBB0	function	SD_MixThread	?SD_MixThread@@YAXXZ	sound/sd_output_xa2.cpp	caller	Store MP 140565AC0: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	1403E4A00	function	SD_DecodersUpdate	?SD_DecodersUpdate@@YAXXZ	sound/sd_decode.cpp	structure	name made up: called by the mixer's thread before and after each block: queues work for decoders whose buffers have room	high
+t6zm_msstore	1403E4BD0	function	SD_DecodersUpdate	?SD_DecodersUpdate@@YAXXZ	sound/sd_decode.cpp	caller	Store MP 1403E4A00: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	1403229C0	function	SD_DecodersUpdate	?SD_DecodersUpdate@@YAXXZ	sound/sd_decode.cpp	caller	Store MP 1403E4A00: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	140567E10	function	SD_VoicesUpdate	?SD_VoicesUpdate@@YAXXZ	sound/sd_voice.cpp	structure	name made up: called by the mixer's thread for each block: moves streams and decoded sound on into the voices' own buffers	high
+t6zm_msstore	140569170	function	SD_VoicesUpdate	?SD_VoicesUpdate@@YAXXZ	sound/sd_voice.cpp	caller	Store MP 140567E10: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	1404F1C20	function	SD_VoicesUpdate	?SD_VoicesUpdate@@YAXXZ	sound/sd_voice.cpp	caller	Store MP 140567E10: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	140567C40	function	SD_VoiceFinish	?SD_VoiceFinish@@YAXPEAUSoundMixVoice@@@Z	sound/sd_voice.cpp	structure	name made up: called by the mixer's thread for a stopped voice: gives back its parameters, decoder and stream buffers	high
+t6zm_msstore	140568FA0	function	SD_VoiceFinish	?SD_VoiceFinish@@YAXPEAUSoundMixVoice@@@Z	sound/sd_voice.cpp	caller	Store MP 140567C40: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	1404F1A50	function	SD_VoiceFinish	?SD_VoiceFinish@@YAXPEAUSoundMixVoice@@@Z	sound/sd_voice.cpp	caller	Store MP 140567C40: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	1405661B0	function	SD_RecordMix	?SD_RecordMix@@YAXPEBM@Z	sound/sd_output_xa2.cpp	structure	name made up: takes the finished block (planar) into 256 stereo 16-bit frames for the film recorder, if one is on	high
+t6zm_msstore	140567510	function	SD_RecordMix	?SD_RecordMix@@YAXPEBM@Z	sound/sd_output_xa2.cpp	caller	Store MP 1405661B0: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	140A7B604	data	g_sd_threadRun	?g_sd_threadRun@@3HC	sound/sd_api.cpp	structure	name made up: the mixer's thread goes on while it is set	high
+t6zm_msstore	140A79684	data	g_sd_threadRun	?g_sd_threadRun@@3HC	sound/sd_api.cpp	caller	Store MP 140A7B604: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	1408CC004	data	g_sd_threadRun	?g_sd_threadRun@@3HC	sound/sd_api.cpp	caller	Store MP 140A7B604: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	140AF2380	data	g_sd_voices	?g_sd_voices@@3PAUSoundMixVoice@@A	sound/sd_api.cpp	structure	g_sd.voices: 100 of 0x1A8 bytes	high
+t6zm_msstore	140AF0400	data	g_sd_voices	?g_sd_voices@@3PAUSoundMixVoice@@A	sound/sd_api.cpp	caller	Store MP 140AF2380: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	140942D80	data	g_sd_voices	?g_sd_voices@@3PAUSoundMixVoice@@A	sound/sd_api.cpp	caller	Store MP 140AF2380: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	140AFC980	data	g_sd_voiceStop	?g_sd_voiceStop@@3RCHC	sound/sd_api.cpp	structure	name made up: 100 flags; the mixer's thread finishes a voice whose flag is set	high
+t6zm_msstore	140AFAA00	data	g_sd_voiceStop	?g_sd_voiceStop@@3RCHC	sound/sd_api.cpp	caller	Store MP 140AFC980: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	14094D380	data	g_sd_voiceStop	?g_sd_voiceStop@@3RCHC	sound/sd_api.cpp	caller	Store MP 140AFC980: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	140AFCF00	data	g_sd_voiceParam	?g_sd_voiceParam@@3RCREAUSoundMixParams@@C	sound/sd_api.cpp	structure	g_sd.voiceParam: 100 pointers	high
+t6zm_msstore	140AFAF80	data	g_sd_voiceParam	?g_sd_voiceParam@@3RCREAUSoundMixParams@@C	sound/sd_api.cpp	caller	Store MP 140AFCF00: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	14094D900	data	g_sd_voiceParam	?g_sd_voiceParam@@3RCREAUSoundMixParams@@C	sound/sd_api.cpp	caller	Store MP 140AFCF00: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	140AFD280	data	g_sd_voiceSamples	?g_sd_voiceSamples@@3PAY0CAAA@FA	sound/sd_api.cpp	structure	name made up: 0x2000 samples for each of the 100 voices, at g_sd + 0x81C80	high
+t6zm_msstore	140AFB300	data	g_sd_voiceSamples	?g_sd_voiceSamples@@3PAY0CAAA@FA	sound/sd_api.cpp	caller	Store MP 140AFD280: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	14094DC80	data	g_sd_voiceSamples	?g_sd_voiceSamples@@3PAY0CAAA@FA	sound/sd_api.cpp	caller	Store MP 140AFD280: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	140D14580	data	g_sd_mixNewParam	?g_sd_mixNewParam@@3REAUSoundMixSnapshot@@EA	sound/sd_api.cpp	structure	name made up: master parameters SD_MixSetParam leaves for the mixer's thread, which takes them with a locked exchange	high
+t6zm_msstore	140D12600	data	g_sd_mixNewParam	?g_sd_mixNewParam@@3REAUSoundMixSnapshot@@EA	sound/sd_api.cpp	caller	Store MP 140D14580: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	140B64F80	data	g_sd_mixNewParam	?g_sd_mixNewParam@@3REAUSoundMixSnapshot@@EA	sound/sd_api.cpp	caller	Store MP 140D14580: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	140D14588	data	g_sd_mixParam	?g_sd_mixParam@@3PEAUSoundMixSnapshot@@EA	sound/sd_api.cpp	structure	name made up: the master parameters the mixer's thread uses	high
+t6zm_msstore	140D12608	data	g_sd_mixParam	?g_sd_mixParam@@3PEAUSoundMixSnapshot@@EA	sound/sd_api.cpp	caller	Store MP 140D14588: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	140B64F88	data	g_sd_mixParam	?g_sd_mixParam@@3PEAUSoundMixSnapshot@@EA	sound/sd_api.cpp	caller	Store MP 140D14588: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	140D240B4	data	g_sd_mixParamsUsed	?g_sd_mixParamsUsed@@3JC	sound/sd_api.cpp	structure	name made up: how many of the master parameter blocks are taken	high
+t6zm_msstore	140D22134	data	g_sd_mixParamsUsed	?g_sd_mixParamsUsed@@3JC	sound/sd_api.cpp	caller	Store MP 140D240B4: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	140B74AB4	data	g_sd_mixParamsUsed	?g_sd_mixParamsUsed@@3JC	sound/sd_api.cpp	caller	Store MP 140D240B4: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	140D240F0	data	g_sd_auxCallback	?g_sd_auxCallback@@3P6A_NPEAMII@ZEA	sound/sd_api.cpp	structure	g_sd.auxCallback, the server's SD_SetAuxCallback: asked for 256 stereo frames of film sound	high
+t6zm_msstore	140D22170	data	g_sd_auxCallback	?g_sd_auxCallback@@3P6A_NPEAMII@ZEA	sound/sd_api.cpp	caller	Store MP 140D240F0: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	140B74AF0	data	g_sd_auxCallback	?g_sd_auxCallback@@3P6A_NPEAMII@ZEA	sound/sd_api.cpp	caller	Store MP 140D240F0: the same place in the mixer's thread, which is the same code	high
+t6mp_msstore	144070040	data	g_sd_streamEvent	?g_sd_streamEvent@@3PEAXEA	sound/sd_stream.cpp	structure	name made up: the event the mixer's thread sets after SD_DecodersUpdate	high
+t6zm_msstore	14406E0C0	data	g_sd_streamEvent	?g_sd_streamEvent@@3PEAXEA	sound/sd_stream.cpp	caller	Store MP 144070040: the same place in the mixer's thread, which is the same code	high
+t6sp_msstore	143E56798	data	g_sd_streamEvent	?g_sd_streamEvent@@3PEAXEA	sound/sd_stream.cpp	caller	Store MP 144070040: the same place in the mixer's thread, which is the same code	high

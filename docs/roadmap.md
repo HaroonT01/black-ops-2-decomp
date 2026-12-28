@@ -111,7 +111,7 @@ First: `cgame_mp/cg_draw_net_mp.cpp`, `client/cl_input.cpp`, `client_mp/cl_input
   touches device settings; `winvoice_mic_mute` mutes the game's own capture. Still to do: map
   `winvoice_mic_reclevel` onto the capture gain once `groupvoice/record.cpp` is reconstructed.
 
-First: the mixer's thread (Store MP 140565AC0) and `snd_*`.
+The mixer's thread and the mixing itself are done (P0221, 64 frames at a time). Next: `snd_*` and what feeds the voices.
 
 ## Threading
 
