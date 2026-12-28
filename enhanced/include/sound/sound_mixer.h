@@ -7,7 +7,8 @@ enum
 {
 	MIX_VOICES = 100,
 	MIX_GROUPS = 9,
-	MIX_BLOCK_MOST = 256,  // frames
+	MIX_ORIGINAL_BLOCK = 256,  // frames
+	MIX_BLOCK_MOST = 256,
 	MIX_RING = 0x2000,     // samples a sound's own buffer holds, for all its channels
 };
 
@@ -16,7 +17,7 @@ struct SoundMixVoice  // the exe's, 140AF2380
 	int state;  // 2: playing
 	int done;
 	int unknown_8[2];
-	unsigned __int64 position;  // in 48 kHz frames
+	unsigned long long position;  // in 48 kHz frames
 	float phase;                // between two samples
 	int unknown_1C[15];
 	int ended;  // 0x58: no more is coming

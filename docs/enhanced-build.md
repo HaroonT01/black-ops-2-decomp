@@ -365,9 +365,9 @@ the microphone's to 48 kHz, with AVX2: about 1 percent of a core at 192 kHz with
 **P0201, the game's sound goes through WASAPI (all three games).** The game mixes its own sound, in 5.1 at 48 kHz, and
 used XAudio2 only to carry the result to Windows. The enhanced build opens the device itself, as for voice.
 
-- **Less delay.** Up to six blocks of 5.3 ms waited for XAudio2, 32 ms; now two do, 10.7 ms, and the device's own buffer
-  is two of its shortest periods. If the mixer turns out too slow for that on some PC, it is given one more block at a
-  time, up to the original's six.
+- **Less delay.** Up to 32 ms of mixed sound waited for XAudio2; now 2.7 ms does (P0221), and the device's own buffer is
+  two of its shortest periods. If the mixer turns out too slow for that on some PC, twice as much is allowed each time it
+  is late, up to the original's 32 ms.
 - **Devices.** With the default device chosen, the sound follows Windows' default as it changes. A chosen device that is
   unplugged is replaced by the default until it is back. The game can start with no device and plays once there is one.
   The options list devices plugged in since the start after the sound restarts.
@@ -377,6 +377,21 @@ used XAudio2 only to carry the result to Windows. The enhanced build opens the d
   its own, up to 1536 kHz, and the finished 48 kHz mix is converted as it goes in. That adds 0.7 ms, and at 192 kHz takes
   about 1 percent of a core; what the conversion adds is 116 dB below the sound or less. How short the period is at each
   rate is up to the driver.
+
+**P0221, the mixer in short blocks (all three games).** The game's mixer made 256 frames at a time, 5.3 ms. It is
+rewritten (`enhanced/sound/sound_mixer.cpp`, `sd_mix_thread.cpp`) and makes 64, 1.3 ms: a sound is heard up to 12 ms sooner
+than with the original's blocks through WASAPI. Decoding, streams and the choice of what plays are the exe's as before.
+
+- **The same mix.** With the original's block and its faults the rewritten mixer gives the original's output but for
+  rounding (-94 dB), measured against the exe's own code (`tests/enhanced/sound_mixer_host.cpp`). It takes about 40 percent
+  less time for that; with short blocks and better filters it takes about what the original did.
+- **Pitched sounds** were read off a straight line between two samples. A tone of 10 kHz played a semitone higher had
+  noise 22 dB below it; it is 95 dB below now, through a filter.
+- **Two faults of the original's are gone:** the limiter overlooked the first four samples of every block, and the share
+  of a stereo sound that goes to the effects was taken off its left side only.
+- **Why not at the device's rate?** The mixer can also run at 96 or 192 kHz (`SoundMixSetup`), and was tried: at 192 kHz it
+  takes four times as long, the equalizer's high notes change by more than 1 dB, and only the 0.7 ms of the last
+  conversion is saved. The short blocks are what saves time, and they work at 48 kHz.
 
 `sd_xa2_device_guid` and `sd_xa2_device_name` keep their names and meaning, so a config's chosen device still counts.
 

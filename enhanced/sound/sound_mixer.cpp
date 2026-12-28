@@ -24,7 +24,7 @@ const float EPSILON = 1.52879e-05f;
 const float TINY = 2.3283064e-10f;
 const double PI = 3.14159265358979323846;
 
-SoundMixSetup s_setup = {SOUND_RATE, SOUND_BLOCK, true};
+SoundMixSetup s_setup = {SOUND_RATE, MIX_ORIGINAL_BLOCK, true};
 float s_blocks;  // one of ours in the original's blocks: 1 at 48 kHz and 256 frames
 alignas(32) float s_mix[MIX_GROUPS][SOUND_CHANNELS][MIX_BLOCK_MOST];
 
@@ -146,24 +146,32 @@ struct Kernel
 	float taps[PHASES + 1][TAPS];
 };
 alignas(32) Kernel s_kernels[CUTOFFS];
-short s_pastSamples[MIX_VOICES][2][TAPS];  // a sound's own buffer is overwritten behind what was played
+float s_pastSamples[MIX_VOICES][2][TAPS];  // a sound's own buffer is overwritten behind what was played
 
 void MakeKernels()
 {
+	static double windows[PHASES + 1][TAPS];
+	for (int phase = 0; phase <= PHASES; ++phase)
+		for (int tap = 0; tap < TAPS; ++tap)
+		{
+			const double at = (tap - (TAPS / 2 - 1) - static_cast<double>(phase) / PHASES) / (TAPS / 2);
+			const double c = cos(PI * at);  // Blackman's: 0.42 + 0.5 cos(x) + 0.08 cos(2x)
+			windows[phase][tap] = at <= -1.0 || at >= 1.0 ? 0.0 : 0.34 + 0.5 * c + 0.16 * c * c;
+		}
 	for (int which = 0; which < CUTOFFS; ++which)
 	{
-		const double cutoff = 0.90 * pow(2.0, -which / 12.0);
+		const double cutoff = 0.90 * pow(2.0, -which / 12.0), turnSin = sin(PI * cutoff), turnCos = cos(PI * cutoff);
 		for (int phase = 0; phase <= PHASES; ++phase)
 		{
-			double sum = 0.0, made[TAPS];
-			for (int tap = 0; tap < TAPS; ++tap)
+			double x = -(TAPS / 2 - 1) - static_cast<double>(phase) / PHASES;
+			double s = sin(PI * cutoff * x), c = cos(PI * cutoff * x), sum = 0.0, made[TAPS];
+			for (int tap = 0; tap < TAPS; ++tap, x += 1.0)
 			{
-				const double x = tap - (TAPS / 2 - 1) - static_cast<double>(phase) / PHASES;
-				const double at = x / (TAPS / 2);
-				const double window =
-				    at <= -1.0 || at >= 1.0 ? 0.0 : 0.42 + 0.5 * cos(PI * at) + 0.08 * cos(2.0 * PI * at);
-				made[tap] = (x == 0.0 ? cutoff : sin(PI * cutoff * x) / (PI * x)) * window;
+				made[tap] = (x == 0.0 ? cutoff : s / (PI * x)) * windows[phase][tap];
 				sum += made[tap];
+				const double next = s * turnCos + c * turnSin;  // the sine of x + 1
+				c = c * turnCos - s * turnSin;
+				s = next;
 			}
 			for (int tap = 0; tap < TAPS; ++tap)
 				s_kernels[which].taps[phase][tap] = static_cast<float>(made[tap] / sum);
@@ -215,9 +223,9 @@ void Resample(int index, SoundMixVoice &voice, const short *ring, unsigned int s
 		const int used = static_cast<int>(whole) + TAPS;
 		for (int channel = 0; channel < channels; ++channel)
 		{
-			short *const past = s_pastSamples[index][channel];
+			float *const past = s_pastSamples[index][channel];
 			for (int i = 0; i < TAPS / 2 - 1; ++i)
-				sound[i] = past[i] * (1.0f / 32767.0f);
+				sound[i] = past[i];
 			for (int i = TAPS / 2 - 1; i < used; ++i)
 			{
 				const unsigned int ahead = i - (TAPS / 2 - 1);
@@ -227,7 +235,7 @@ void Resample(int index, SoundMixVoice &voice, const short *ring, unsigned int s
 			for (int i = 0; i < count; ++i, place += step)
 				out[channel][i] = Apply(s_kernels[which], sound + (place >> 15), (place & 0x7FFF) * (1.0f / 32768.0f));
 			for (int i = 0; i < TAPS / 2 - 1; ++i)
-				past[i] = static_cast<short>(lrintf(sound[whole + i] * 32767.0f));
+				past[i] = sound[whole + i];
 		}
 	}
 	else
@@ -261,7 +269,7 @@ bool ReadVoice(int index, SoundMixVoice &voice, const SoundMixParams &params, co
 	const unsigned int ready = (voice.waiting << 15) / step;
 	if (ready < count)
 	{
-		if (voice.position == 0 && ready < SOUND_BLOCK)
+		if (voice.position == 0 && ready < MIX_ORIGINAL_BLOCK)
 			return false;
 		if (voice.stream)
 		{
@@ -292,8 +300,8 @@ bool ReadVoice(int index, SoundMixVoice &voice, const SoundMixParams &params, co
 			for (int i = 0; i < TAPS / 2 - 1; ++i)
 			{
 				const int from = static_cast<int>(count) - (TAPS / 2 - 1) + i;
-				short *const past = s_pastSamples[index][channel];
-				past[i] = from >= 0 ? ring[((first + from) & (frames - 1)) * channels + channel] : past[i + count];
+				float *const past = s_pastSamples[index][channel];
+				past[i] = from >= 0 ? out[channel][from] : past[i + count];
 			}
 	voice.waiting -= count;
 	return true;
@@ -410,8 +418,9 @@ void MixReverb(const SoundMixReverb &p)
 	follow(r.highOut, p.highOut, 0.0f, 1.0f);
 	follow(r.turn, p.turn, 0.0f, 1.0f);
 	const float s = sinf(r.turn * 1.5707964f), c = cosf(r.turn * 1.5707964f), k = 0.70710677f;
-	const float x = fmaxf((r.mix[0] - 1.0f) * 0.35355338f + k, 0.0f), y = fmaxf(r.mix[1] * k, 0.0f),
-	            z = fmaxf((r.mix[2] - 1.0f) * 1.0606601f + k, 0.0f);
+	const auto positive = [](float value) { return value > 0.0f ? value : 0.0f; };
+	const float x = positive((r.mix[0] - 1.0f) * 0.35355338f + k), y = positive(r.mix[1] * k),
+	            z = positive((r.mix[2] - 1.0f) * 1.0606601f + k);
 	const float early[4][4] = REVERB_EARLY(k, x, y, z), late[4][4] = {{c, s, 0, 0}, {s, -c, 0, 0}, {0, 0, -c, s}, {0, 0, s, c}};
 	const float *lines[2][4][4];
 	unsigned int back[2][4][4];
@@ -489,7 +498,7 @@ struct Master
 		float level, gain, x1, y1;
 	} limit[2][SOUND_CHANNELS];
 	BiquadPast bands[4][SOUND_CHANNELS];
-	float squares[SOUND_CHANNELS][SOUND_BLOCK / 16];  // of the last 5.3 ms of speech, a sum for each block
+	float squares[SOUND_CHANNELS][MIX_ORIGINAL_BLOCK / 16];  // of the last 5.3 ms of speech, a sum for each block
 	int square;
 };
 Master s_master;
@@ -532,7 +541,7 @@ void Radio(int which, const SoundMixRadio &p, int group)
 // 1403E5390: how loud speech is. Over 5.3 ms, as the original's block
 void SpeechLevel(int group, float *levels)
 {
-	const int frames = s_setup.frames, window = SOUND_BLOCK * (s_setup.rate / SOUND_RATE), blocks = window / frames;
+	const int frames = s_setup.frames, window = MIX_ORIGINAL_BLOCK * (s_setup.rate / SOUND_RATE), blocks = window / frames;
 	for (int channel = 0; channel < SOUND_CHANNELS; ++channel)
 	{
 		float sum = 0.0f;
@@ -642,7 +651,7 @@ void Equalize(const SoundMixSnapshot &p, int group)
 void SoundMixer_Init(const SoundMixSetup *setup)
 {
 	s_setup = *setup;
-	s_blocks = static_cast<float>(setup->frames) / SOUND_BLOCK * SOUND_RATE / setup->rate;
+	s_blocks = static_cast<float>(setup->frames) / MIX_ORIGINAL_BLOCK * SOUND_RATE / setup->rate;
 	memset(s_pastSamples, 0, sizeof(s_pastSamples));
 	memset(&s_reverb, 0, sizeof(s_reverb));
 	memset(&s_master, 0, sizeof(s_master));

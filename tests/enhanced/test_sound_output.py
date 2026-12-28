@@ -30,7 +30,7 @@ PATCH = "P0201"
 DRIVER_SOURCE = r"""
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long long u64; typedef long long s64;
 int _fltused;
-enum { DEVICES = 4, EVENTS = 8 };
+enum { DEVICES = 4, EVENTS = 8, BLOCK = 64 };
 typedef struct { void **vtbl; int kind, device, refs, pad; } Object;
 typedef struct { int active, channels, rate, bits, isFloat, least, usual, hasClient3; u16 id[32], name[32]; } Card;
 typedef struct { int at, what, value, pad; } Step;   /* at: ms */
@@ -42,7 +42,7 @@ typedef struct {
     s64 now, mixDone, nextTick;            /* ns */
     int mixing, waiting, ready, buffer, stepNow, playing, handles, pad;
     int events[EVENTS]; u32 (*thread)(void *); void *watcher;
-    void *tables[8][24]; Object objects[64]; Card cards[DEVICES]; u8 format[64]; u8 data[0x10000]; float block[256 * 6];
+    void *tables[8][24]; Object objects[64]; Card cards[DEVICES]; u8 format[64]; u8 data[0x10000]; float block[BLOCK * 6];
 } World;
 #define W ((World *)0x58000000)
 #define METHOD(object, at) (((void **)(object)[0])[(at) / 8])
@@ -126,7 +126,7 @@ u64 Free_(void *p) { if (p) W->texts--; return 0; }
 u64 CoInitialize_(void) { W->coInits++; return 0; }
 u64 CoUninitialize_(void) { W->coInits--; return 0; }
 static void Mixed(void) {
-    for (int i = 0; i < 256; i++) { int n = W->blocksSubmitted * 256 + i;
+    for (int i = 0; i < BLOCK; i++) { int n = W->blocksSubmitted * BLOCK + i;
         for (int c = 0; c < 6; c++) W->block[i * 6 + c] = W->wave == 0 ? (n % 16384 + 1) / 16384.0f * (c + 1) / 6.0f : c + 1 == W->wave ? 0.5f : 0.0f; }
     W->blocksSubmitted++; (*W->submitted)++;
     struct { u32 flags, bytes; float *data; u64 rest[4]; } buffer = {0, sizeof(W->block), W->block};
@@ -144,7 +144,7 @@ u64 Wait_(u32 n, u64 *handles, int all, u32 ms) {
     s64 until = W->now + ms * 1000000LL; W->waits++; if (n == 4) W->ready = (int)(handles[2] - 0x101);
     for (;;) {
         for (u32 i = 0; i < n; i++) { int e = (int)(handles[i] - 0x101); if (W->events[e]) { if (i) W->events[e] = 0; return i; } }
-        if (!W->mixing && *W->flying < 6) {
+        if (!W->mixing && *W->flying < 24) {
             int late = W->lateEvery && (W->blocksSubmitted + 1) % W->lateEvery == 0;
             W->mixing = 1; W->mixDone = W->now + (late ? W->lateCost : W->cost) * 1000LL;
         }
@@ -200,6 +200,7 @@ IMPORTS = {"kernel32.dll!CreateEventA": "CreateEvent_", "kernel32.dll!SetEvent":
            "kernel32.dll!WaitForSingleObject": "WaitOne_", "ole32.dll!CoCreateInstance": "CreateInstance_",
            "ole32.dll!CoTaskMemFree": "Free_", "ole32.dll!CoInitializeEx": "CoInitialize_",
            "ole32.dll!CoUninitialize": "CoUninitialize_"}
+BLOCK = 64  # frames the mixer makes at a time
 SPEAKERS = dict(channels=2, rate=48000, bits=32, isFloat=1, least=128, usual=480, hasClient3=1)
 # what the original's ran on: XAudio2's own shares for 5.1 sound on two speakers
 STEREO = [[0.294545442, 0, 0.208181813, 0.090909094, 0.251818180, 0.154545456],
@@ -362,9 +363,9 @@ def check_every_sample_once(ctx):
             assert np.allclose(sound[first + 128:, channel], wanted[128:], atol=1e-6), (least, channel)
         assert got["dry"] == 0 and got["opened"] == 1 and got["period"] == least and got["flags"] == 0x40000, got
         assert got["mostWaiting"] == 2 * least, got
-        assert got["mostFlying"] == 6, got  # the exe's limit: two blocks above the four it starts with
-        waits = got["blocksSubmitted"] * 256 - n
-        assert waits <= 2 * 256, waits  # what the mixer is ahead of the device by
+        assert got["mostFlying"] == 24, got  # the limit: two blocks above the 22 it starts with
+        waits = got["blocksSubmitted"] * BLOCK - n
+        assert waits <= 2 * BLOCK, waits  # what the mixer is ahead of the device by
         assert got["category"] == 6
 
 
@@ -373,12 +374,12 @@ def check_late_mixer(ctx):
     got, sound, _ = run(ctx, ms=700, cards=[SURROUND], late=(40, 20000), wave=1)
     left = sound[find_start(sound) + 200:, 0]
     gaps = np.flatnonzero((left[1:] < 0.01) & (left[:-1] >= 0.01))
-    assert 1 <= len(gaps) <= 3, (len(gaps), got)  # one block more each time
-    assert got["blocksSubmitted"] > 100 and got["dry"] == 0, got
+    assert 1 <= len(gaps) <= 3, (len(gaps), got)  # twice the room each time
+    assert got["blocksSubmitted"] > 400 and got["dry"] == 0, got
     steps = np.abs(np.diff(left))
     assert steps.max() < 0.025, steps.max()  # of 0.5: no click
     got, sound, _ = run(ctx, ms=700, cards=[SURROUND], late=(100, 200000), wave=1)  # a hitch
-    assert got["blocksSubmitted"] * 256 - 48 * 500 < 2000, got  # no more room for that: no lasting delay
+    assert got["blocksSubmitted"] * BLOCK - 48 * 500 < 2000, got  # no more room for that: no lasting delay
 
 
 def check_late_mixer_at_192khz(ctx):
@@ -390,7 +391,7 @@ def check_late_mixer_at_192khz(ctx):
     assert 1 <= len(gaps) <= 3, (len(gaps), got)
     assert np.abs(np.diff(left)).max() < 0.007, np.abs(np.diff(left)).max()  # and it fades as slowly as at 48 kHz
     got, sound, _ = run(ctx, ms=400, cards=[card], late=(60, 100000), wave=1)
-    assert got["blocksSubmitted"] * 256 - 48 * 300 < 2000, got
+    assert got["blocksSubmitted"] * BLOCK - 48 * 300 < 2000, got
 
 
 def check_channels(ctx):
@@ -428,10 +429,10 @@ def check_without_client3(ctx):
 def check_device_goes(ctx):
     cards = [dict(channels=6), dict(channels=6)]
     got, sound, _ = run(ctx, ms=400, cards=cards, steps=[(100, GONE, 0), (101, DEFAULT, 1)])
-    assert got["opened"] == 2 and got["openedOn"] == 1 and got["blocksSubmitted"] > 60, got
+    assert got["opened"] == 2 and got["openedOn"] == 1 and got["blocksSubmitted"] > 240, got
     # none left, then it is back: the game's sounds go on at their own speed meanwhile
     got, sound, _ = run(ctx, ms=500, cards=cards[:1], steps=[(100, GONE, 0), (400, BACK, 0)])
-    assert got["opened"] == 2 and abs(got["blocksSubmitted"] * 256 / 48 - 500) < 40, got
+    assert got["opened"] == 2 and abs(got["blocksSubmitted"] * BLOCK / 48 - 500) < 40, got
     # another one changes: nothing to do with ours
     got, _, _ = run(ctx, ms=200, cards=cards, steps=[(100, GONE, 1)])
     assert got["opened"] == 1, got
