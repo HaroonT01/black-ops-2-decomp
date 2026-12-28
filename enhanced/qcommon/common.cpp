@@ -56,6 +56,8 @@ static HANDLE s_frameTimer;         // a high-resolution waitable timer, or 0 (t
 
 static const dvar_t *com_busyWait;
 
+long long com_frameStart, com_frameStartFrequency;  // P0237: enhanced/exact_time.h
+
 static long long Com_Qpc()
 {
 	LARGE_INTEGER now;
@@ -153,6 +155,8 @@ int Com_FrameWaitPrecise(int maxFps)
 			// the next frame one period after this one was due, unless this one is more than a period late
 			s_nextFrame = period && qpc - s_nextFrame < period ? s_nextFrame + period : qpc + period;
 			com_frameTime = now;
+			com_frameStart = qpc;
+			com_frameStartFrequency = s_qpcFrequency;
 			return msec;
 		}
 		long long wait = s_nextFrame - qpc;
