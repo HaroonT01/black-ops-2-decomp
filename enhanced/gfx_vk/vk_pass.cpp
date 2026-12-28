@@ -129,14 +129,14 @@ void Move(PassState *state, Barriers *barriers, Image *owner, uint32_t mip, VkIm
 		}
 		else
 		{
-			if (local->current != to)
+			if (local->current != to || to == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)  // (a second copy waits for the first)
 				AddBarrier(barriers, owner, mip, local->current, to);
 			local->current = to;
 			return;
 		}
 	}
 	VkImageLayout &from = owner->mipLayouts[mip];
-	if (from == to)
+	if (from == to && to != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)  // (a second copy waits for the first)
 		return;
 	AddBarrier(barriers, owner, mip, from, to);
 	from = to;
