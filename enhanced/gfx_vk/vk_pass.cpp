@@ -162,10 +162,17 @@ bool SameSubresource(const TargetView *a, const TargetView *b)
 	return a != nullptr && b != nullptr && a->image != nullptr && a->image == b->image && a->mip == b->mip;
 }
 
+// A pass over a mip that an earlier pass drew waits for it, though the layout is the same: passes are only in order with
+// themselves. (What a worker meets first it can't know: ExecuteCommandList sees to it.)
 void ToAttachment(PassState *state, Barriers *barriers, TargetView *view)
 {
-	if (view != nullptr && view->image != nullptr)
-		Move(state, barriers, view->image, view->mip, AttachmentLayout(view->image));
+	if (view == nullptr || view->image == nullptr)
+		return;
+	const VkImageLayout to = AttachmentLayout(view->image);
+	if (CurrentLayout(state, view->image, view->mip) == to)
+		AddBarrier(barriers, view->image, view->mip, to, to);
+	else
+		Move(state, barriers, view->image, view->mip, to);
 }
 
 // A pass over `colors` and `depth`, each with its own clear (or the load its layout allows); records the barriers its
@@ -857,7 +864,8 @@ void ExecuteCommandList(PassState *immediate, PassState *worker)
 	{
 		const LocalLayout &local = worker->local[i];
 		VkImageLayout &now = local.owner->mipLayouts[local.mip];
-		if (now != local.first)
+		// (written before and again: in order only with a barrier, though the layout is the same)
+		if (now != local.first || local.first == AttachmentLayout(local.owner) || local.first == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
 		{
 			if (barriers.count == MAX_BARRIERS)
 				Record(immediate, &barriers);

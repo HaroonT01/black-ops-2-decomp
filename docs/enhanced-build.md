@@ -72,13 +72,18 @@ laptop.) When a driver does stop, the log says which call found out, in which fr
 (`VK_EXT_device_fault`); a message says so and the game closes, instead of running on behind a dead picture. A renderer
 counts as working only when its frames reached the screen, so one that stopped at the start is passed over at the next.
 
+**P0232, Vulkan passes and copies in order** (`enhanced/gfx_vk/vk_pass.cpp`, `vk_context.cpp`). On that laptop the picture had
+flickering blocks: a pass that goes on drawing into an image, a second copy into one, and a worker's list after another's
+into the same targets had nothing that made them wait for each other, which a driver may use to run them together. Each has
+a barrier now. A worker's context begun twice in a frame records into a second command buffer instead of over the first.
+
 **P0229, Direct3D 12 clears** (`enhanced/gfx_dx12/dx_resources.cpp`). Render targets are made with the value they are cleared
 to (zeros), without which the driver can't clear them its fast way.
 
 **P0231, a closed game goes away** (`enhanced/win32/win_quit.cpp`). The original ends with `ExitProcess`, which unloads
 every DLL after killing the threads that may hold their locks; a process could stay behind without a window, spinning on a
 core. The exe's `ExitProcess` is `TerminateProcess` now, after the game's own shutdown as before, and a game whose window is
-closed while its frame is stuck ends after 20 seconds.
+closed while its frame is stuck ends after 10 seconds, as does one that quits and never finishes.
 
 **P0230, replacements that were skipped** (`tools/build_recon.py`). The optimizer built some of the original's functions into
 their callers in the same file, so an enhanced version of such a function was never reached from there: the console opened

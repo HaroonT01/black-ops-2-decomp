@@ -27,7 +27,7 @@ enum ContextKind : uint32_t
 	CONTEXT_DEFERRED,   // secondary command buffers: a worker, executed by the immediate context
 };
 
-enum : uint32_t { RING_MAX_BUFFERS = 8, CONTEXT_MAX_COLOR_TARGETS = 8 };
+enum : uint32_t { RING_MAX_BUFFERS = 8, CONTEXT_MAX_COLOR_TARGETS = 8, CONTEXT_MAX_RECORDINGS = 16 };
 
 struct ConstantRing
 {
@@ -68,7 +68,12 @@ struct CommandContext
 	VkDeviceSize ringSize;       // the first ring buffer's size
 	VkDeviceSize alignment;      // of what is taken from a ring: a uniform or a storage buffer's
 	VkCommandPool pools[FRAME_SLOTS];
-	VkCommandBuffer commands[FRAME_SLOTS];
+	VkCommandBuffer commands[FRAME_SLOTS];  // the one being recorded, or recorded last
+	// A worker's may be begun again in the frame: what it recorded before has yet to run, so it goes on in another command
+	// buffer, the ring and the sets where they were.
+	VkCommandBuffer made[FRAME_SLOTS][CONTEXT_MAX_RECORDINGS];
+	uint32_t madeCount[FRAME_SLOTS], recordings;
+	uint32_t frame;              // the frame it last recorded in
 	ConstantRing rings[FRAME_SLOTS];
 	SetPools sets[FRAME_SLOTS];
 	uint32_t slot;               // the slot being recorded

@@ -435,6 +435,12 @@ bool RecordIndexed(PassState *state, PipelineTable *pipelines, uint32_t indexCou
 		++state->skippedDraws;
 		return false;
 	}
+	// (first, as it unbinds a texture that is being drawn into: the record's table must not have it)
+	if (PrepareDraw(state, nullptr) == VK_NULL_HANDLE)
+	{
+		++state->skippedDraws;
+		return false;
+	}
 	Constants records;
 	const bool linked = DrawsWithRecord(state) && LinkRecords(state, &pipelines->layout->images, models, count, &records);
 	if (linked)

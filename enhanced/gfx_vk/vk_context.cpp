@@ -31,6 +31,7 @@ bool CreateContext(CommandContext *context, Device *device, Resources *resources
 	context->resources = resources;
 	context->kind = kind;
 	context->ringSize = ringSize != 0 ? ringSize : 4ull << 20;
+	context->frame = UINT32_MAX;
 	context->alignment = device->properties.limits.minUniformBufferOffsetAlignment;
 	if (context->alignment < device->properties.limits.minStorageBufferOffsetAlignment)  // (powers of two, both)
 		context->alignment = device->properties.limits.minStorageBufferOffsetAlignment;
@@ -59,6 +60,8 @@ bool CreateContext(CommandContext *context, Device *device, Resources *resources
 			DestroyContext(context);
 			return false;
 		}
+		context->made[slot][0] = context->commands[slot];
+		context->madeCount[slot] = 1;
 	}
 	return true;
 }
@@ -86,15 +89,42 @@ VkCommandBuffer BeginContext(CommandContext *context, uint32_t slot, const PassF
 	if (context->recording || slot >= FRAME_SLOTS)
 		return VK_NULL_HANDLE;
 	const Device *device = context->device;
-	if (device->vk.ResetCommandPool(device->handle, context->pools[slot], 0) != VK_SUCCESS)
-		return VK_NULL_HANDLE;
-	ConstantRing *ring = &context->rings[slot];
-	ring->current = 0;
-	ring->used = 0;
-	SetPools &sets = context->sets[slot];
-	for (uint32_t i = 0; i < sets.count && i <= sets.current; ++i)
-		device->vk.ResetDescriptorPool(device->handle, sets.pools[i], 0);
-	sets.current = sets.used = 0;
+	if (context->kind == CONTEXT_DEFERRED && context->frame == device->frameNumber && context->slot == slot)
+	{
+		const uint32_t next = ++context->recordings;
+		if (next == CONTEXT_MAX_RECORDINGS)
+		{
+			--context->recordings;
+			return VK_NULL_HANDLE;
+		}
+		if (next == context->madeCount[slot])
+		{
+			VkCommandBufferAllocateInfo allocate = {};
+			allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+			allocate.commandPool = context->pools[slot];
+			allocate.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+			allocate.commandBufferCount = 1;
+			if (device->vk.AllocateCommandBuffers(device->handle, &allocate, &context->made[slot][next]) != VK_SUCCESS)
+				return VK_NULL_HANDLE;
+			++context->madeCount[slot];
+		}
+		context->commands[slot] = context->made[slot][next];
+	}
+	else
+	{
+		if (device->vk.ResetCommandPool(device->handle, context->pools[slot], 0) != VK_SUCCESS)
+			return VK_NULL_HANDLE;
+		context->recordings = 0;
+		context->commands[slot] = context->made[slot][0];
+		ConstantRing *ring = &context->rings[slot];
+		ring->current = 0;
+		ring->used = 0;
+		SetPools &sets = context->sets[slot];
+		for (uint32_t i = 0; i < sets.count && i <= sets.current; ++i)
+			device->vk.ResetDescriptorPool(device->handle, sets.pools[i], 0);
+		sets.current = sets.used = 0;
+	}
+	context->frame = device->frameNumber;
 	context->pendingCount = 0;
 	context->indirectDraws = 0;
 	++context->epoch;

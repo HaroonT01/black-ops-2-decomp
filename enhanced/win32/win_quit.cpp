@@ -4,24 +4,31 @@
 // where they stood: one that held a lock a DLL then wants (a graphics driver's, say) leaves the process there for good,
 // with no window, spinning on a core. By then the game has shut everything of its own down, so there is nothing left to
 // unload properly: the exe's ExitProcess is TerminateProcess here. And a game whose window is closed while a frame is
-// stuck in the driver never reads the "quit" that posts: it is ended after a while.
+// stuck in the driver never reads the "quit" that posts, and one that quits can wait for ever on the way down (for the
+// render thread, a driver, a file): both are ended after a while.
 #if defined(T6_STORE)
 #include "enhanced/win_quit.h"
 #include <windows.h>
 
 extern "C" __declspec(dllimport) BOOL WINAPI TerminateProcess(HANDLE process, UINT exitCode);
 
+extern volatile int com_quitInProgress;  // set by Com_Quit_f as it starts
+
 namespace
 {
-enum { PATIENCE_MS = 20000 };  // saving, stopping the recorder and leaving a match take a second or two
+enum { PATIENCE_MS = 10000 };  // saving, stopping the recorder and leaving a match take a second or two
 
 void WINAPI EndNow(UINT exitCode)
 {
 	TerminateProcess(GetCurrentProcess(), exitCode);
 }
 
-DWORD WINAPI EndLater(void *)
+volatile bool s_closed;  // the window was
+
+DWORD WINAPI Watch(void *)
 {
+	while (!s_closed && !com_quitInProgress)
+		Sleep(500);
 	Sleep(PATIENCE_MS);
 	TerminateProcess(GetCurrentProcess(), 1);
 	return 0;
@@ -41,6 +48,8 @@ void Quit_Prepare()
 	if (done)
 		return;
 	done = true;
+	if (const HANDLE thread = CreateThread(nullptr, 0, Watch, nullptr, 0, nullptr))
+		CloseHandle(thread);
 	using ProtectFunction = BOOL(WINAPI *)(void *address, SIZE_T size, DWORD protection, DWORD *previous);
 	const auto Protect = reinterpret_cast<ProtectFunction>(GetProcAddress(GetModuleHandleA("kernel32.dll"), "VirtualProtect"));
 	if (Protect == nullptr)
@@ -71,11 +80,6 @@ void Quit_Prepare()
 
 void Quit_Watch()
 {
-	static bool watching;
-	if (watching)
-		return;
-	watching = true;
-	if (const HANDLE thread = CreateThread(nullptr, 0, EndLater, nullptr, 0, nullptr))
-		CloseHandle(thread);
+	s_closed = true;
 }
 #endif
