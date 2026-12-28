@@ -127,6 +127,7 @@ constexpr AspectFlags ASPECT_COLOR = VK_IMAGE_ASPECT_COLOR_BIT, ASPECT_DEPTH = V
 	X(CmdBindIndexBuffer) \
 	X(CmdDraw) \
 	X(CmdDrawIndexed) \
+	X(CmdDrawIndexedIndirect) \
 	X(CmdDispatch) \
 	X(CmdPushConstants) \
 	X(WaitSemaphores) \
@@ -234,6 +235,7 @@ struct Device
 	bool fullScreenExclusive;  // VK_EXT_full_screen_exclusive is enabled (docs/vulkan-renderer.md, "Decided")
 	bool samplerAnisotropy;    // enabled where the device has it (r_texFilterQuality's anisotropic filters)
 	bool fillModeNonSolid;     // enabled where the device has it (state bit 31's wireframe)
+	bool multiDrawIndirect;    // enabled where the device has it, with first instances in the list (P0226)
 	bool occlusionQueryPrecise;  // enabled where the device has it: occlusion queries count samples exactly
 	Latency latency;           // the vendors' low latency modes and what the built-in one is told (P0166)
 	Swapchain swapchain;

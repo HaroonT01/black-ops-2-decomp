@@ -47,6 +47,16 @@ model for a simpler version, and stops drawing a prop, at a distance that follow
 distances are for 720 lines, and the wider view of `cg_fovScale` brings them closer. Now a model changes when it is as small
 in pixels as it was then, and `r_lodDistance` (2 by default, 0.5 to 8, kept in `t6_enhanced.cfg`) moves that further out.
 
+**P0226, shared geometry and draw lists** (`enhanced/gfx_vk/vk_buffer.cpp`, `vk_draw.cpp`, `enhanced/gfx_d3d/r_bsp.cpp`; Vulkan
+and Direct3D 12). The original gives every model surface buffers of its own and binds them before each draw. Now a zone's
+vertices and indices share 32 MB pages, a draw says where in them its geometry is (first index, base vertex), and the map's
+vertices are placed so one binding reaches all of them. In Vulkan a model's position is a record in one storage buffer that
+the shader indexes, moving objects' included, so draws with the same pipeline, textures and material values have nothing
+between them and are recorded as one indirect draw. Measured from a spawn on mp_la: the shadow and depth passes went from
+1,025 draws to 72 recorded, the whole frame from 2,135 to 865, and index buffer bindings from about 900 to 15.
+`r_vkModelInstancing 0` draws static models one at a time. Not measured on a graphics card yet. What still splits the
+colour passes is the textures bound between draws.
+
 **P0225, sharp textures (B1360, B1361)** (`enhanced/include/enhanced/gfx_vk/state_tables.h`, `enhanced/gfx_d3d/r_picmip.cpp`,
 every renderer). The original samples a texture twice along its slant at the default filtering setting and four times at
 most, so a floor or wall seen at an angle is blurred a few steps away and sharpens as you walk up to it. Medium and High are

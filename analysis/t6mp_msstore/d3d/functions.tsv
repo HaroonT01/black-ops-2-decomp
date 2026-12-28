@@ -77,7 +77,8 @@ function	name	source	status	sites	unclassified	methods
 14073B7D0	Image_Create2DTexture_PC	gfx_d3d/r_image.cpp	matches	3	0	Device::CreateShaderResourceView Device::CreateTexture2D IUnknown::Release
 14073B990	Image_Create3DTexture_PC	gfx_d3d/r_image.cpp	matches	3	0	Device::CreateShaderResourceView Device::CreateTexture3D IUnknown::Release
 14073BAA0	Image_CreateCubeTexture_PC	gfx_d3d/r_image.cpp	matches	3	0	Device::CreateShaderResourceView Device::CreateTexture2D IUnknown::Release
-14073BBA0	Image_ReleaseStreamed	gfx_d3d/r_image.cpp	matches	1	0	IUnknown::AddRef
+14073BBA0	R_DelayLoadImage	gfx_d3d/r_image.cpp	matches	1	0	IUnknown::AddRef
+14073C0F0	Store_SetPicmip	gfx_d3d/r_image.cpp	located	2	1	IUnknown::Release
 14073CC00	R_GetBackBufferData	gfx_d3d/r_screenshot.cpp	matches	15	3	Device::CreateTexture2Dx2 DeviceContext::CopyResource DeviceContext::Map DeviceContext::ResolveSubresource DeviceContext::Unmap IUnknown::Releasex5 SwapChain::GetBuffer
 14073D540	R_SetStreamSource	gfx_d3d/rb_shade.cpp	matches	1	1	
 14073D680	RB_EndTessSurface	gfx_d3d/rb_shade.cpp	matches	3	0	DeviceContext::RSSetScissorRectsx2 DeviceContext::RSSetViewports

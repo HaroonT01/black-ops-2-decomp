@@ -454,6 +454,8 @@ bool CreateDevice(Device *device, const Host *host)
 	// D3D11's occlusion queries count samples exactly; the sun flare compares two counts
 	enabled.features.occlusionQueryPrecise = available.occlusionQueryPrecise;
 	device->occlusionQueryPrecise = available.occlusionQueryPrecise == VK_TRUE;
+	device->multiDrawIndirect = available.multiDrawIndirect == VK_TRUE && available.drawIndirectFirstInstance == VK_TRUE;
+	enabled.features.multiDrawIndirect = enabled.features.drawIndirectFirstInstance = device->multiDrawIndirect ? VK_TRUE : VK_FALSE;
 	VkDeviceCreateInfo deviceInfo = {};
 	deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 	deviceInfo.pNext = &enabled;

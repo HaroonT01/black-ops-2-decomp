@@ -3422,16 +3422,23 @@ static void RunDraws(Device *device, const char *shaderDir)
 		ClearColor(state, firstView, black);
 		Constants records{};
 		const auto before = state->draws;
-		instanced = SetConstants(state, 3, modelData[2], MODEL_BYTES) && AllocateConstants(context, MODEL_BYTES * 2, &records);
+		instanced = SetConstants(state, 3, modelData[2], MODEL_BYTES) && AllocateModels(context, 2, &records);
 		if (instanced)
 		{
 			memcpy(records.data, modelData, MODEL_BYTES * 2);
-			Check(!DrawModelBatch(state, pipelines, 6, 3, 2, records, 1, true)
+			Check(records.offset % MODEL_RECORD == 0 && !DrawModelBatch(state, pipelines, 6, 3, 2, records, 0, true)
 			      && !DrawModelBatch(state, pipelines, 6, 3, 2, records, MODEL_BATCH + 1, true), "invalid instance counts rejected");
-			instanced = DrawModelBatch(state, pipelines, 6, 3, 2, records, 2, true);
+			// each model a draw of its own, and both again as one: nothing is bound between the three, one indirect draw
+			Constants second = records;
+			second.offset += MODEL_RECORD;
+			second.data = static_cast<unsigned char *>(records.data) + MODEL_RECORD;
+			instanced = DrawModelBatch(state, pipelines, 6, 3, 2, records, 1, true) && DrawModelBatch(state, pipelines, 6, 3, 2, second, 1, true)
+			         && DrawModelBatch(state, pipelines, 6, 3, 2, records, 2, true) && DrawModelBatch(state, pipelines, 6, 3, 2, second, 1, true);
+			Check(context->pendingCount == 4 && context->indirectDraws == 0, "draws that differ only in their models are kept together");
 			DrawIndexed(state, pipelines, 6, 3, 2);
-			Check(state->draws == before + 2 && state->stats.modelBatches == 1 && state->stats.batchedModels == 2,
-			      "one instanced draw and one ordinary draw");
+			Check(context->pendingCount == 1 && context->indirectDraws == (device->multiDrawIndirect ? 1u : 0u), "and recorded as one indirect draw when another pipeline is bound");
+			Check(state->draws == before + 5 && state->stats.modelBatches == 4 && state->stats.batchedModels == 5,
+			      "four instanced draws and one ordinary draw");
 		}
 		EndPass(state);
 		instanced = EndContext(context) && EndFrame(device, &commands, 1) == FRAME_OK && instanced;
@@ -3538,6 +3545,82 @@ static void RunBuffers(Device *device)
 		&& std::memcmp(readback.memory.mapped, vertices.data(), 4000) == 0;
 	Check(ok, "a static vertex buffer holds the zone's bytes");
 	DestroyBuffer(resources, &readback);
+
+	// many of a zone's buffers in one page: the same handle, vertex data at a multiple of every stride, all of it intact
+	std::vector<std::vector<unsigned char>> data;
+	std::vector<EngineBuffer *> parts;
+	for (uint32_t i = 0; i < 40; ++i)
+	{
+		data.push_back(RandomBytes(random, 32 + 4 * (random() % 5000)));
+		parts.push_back(CreateEngineBuffer(store, static_cast<uint32_t>(data[i].size()), i % 4 == 3 ? ENGINE_INDEX_BUFFER : ENGINE_VERTEX_BUFFER, false, data[i].data()));
+	}
+	const auto intact = [&]() {
+		std::vector<std::pair<uint64_t, uint64_t>> taken;
+		for (uint32_t i = 0; i < parts.size(); ++i)
+		{
+			if (parts[i] == nullptr)
+				continue;
+			const bool index = parts[i]->use == ENGINE_INDEX_BUFFER;
+			const EngineBuffer *const like = index ? parts[3] : zone;
+			const uint64_t at = EngineBufferOffset(parts[i]), size = data[i].size();
+			if (parts[i]->buffer.handle != like->buffer.handle || (!index && (at % 32 || at % 36 || at % 44)) || at % 2)
+				return false;
+			for (const auto &other : taken)
+				if (other.first >> 40 == uint64_t(index) && at < (other.second & 0xFFFFFFFFFFull) && (other.first & 0xFFFFFFFFFFull) < at + size)
+					return false;
+			taken.push_back({at | uint64_t(index) << 40, at + size});
+			BufferDesc desc = {size, 0, BUFFER_READBACK};
+			Buffer copy = {};
+			const bool same = CreateBuffer(resources, &desc, &copy) && CopyBuffer(resources, &parts[i]->buffer, at, &copy, 0, size)
+				&& FlushUploads(resources) && std::memcmp(copy.memory.mapped, data[i].data(), size) == 0;
+			DestroyBuffer(resources, &copy);
+			if (!same)
+				return false;
+		}
+		return true;
+	};
+	Check(intact(), "static buffers share a page: apart from each other, vertex data at a multiple of every stride");
+	for (uint32_t i = 0; i < 40; i += 1 + (i & 1))
+	{
+		if (i == 3)
+			continue;
+		ReleaseEngineBuffer(store, parts[i], 0);
+		data[i] = RandomBytes(random, 32 + 4 * (random() % 9000));
+		parts[i] = nullptr;
+	}
+	CollectReleasedBuffers(store, 0);
+	for (uint32_t i = 0; i < 40; ++i)
+		if (parts[i] == nullptr)
+			parts[i] = CreateEngineBuffer(store, static_cast<uint32_t>(data[i].size()), i % 4 == 3 ? ENGINE_INDEX_BUFFER : ENGINE_VERTEX_BUFFER, false, data[i].data());
+	Check(intact(), "freed pieces are used again");
+	const std::vector<unsigned char> large(BUFFER_PAGE_SIZE / 2 + 4, 7);
+	EngineBuffer *own = CreateEngineBuffer(store, static_cast<uint32_t>(large.size()), ENGINE_VERTEX_BUFFER, false, large.data());
+	Check(own != nullptr && own->page == BUFFER_NO_PAGE && own->base == 0 && own->buffer.handle != zone->buffer.handle, "a large one has a buffer of its own");
+	ReleaseEngineBuffer(store, own, 0);
+	for (EngineBuffer *part : parts)
+		ReleaseEngineBuffer(store, part, 0);
+	CollectReleasedBuffers(store, 0);
+	uint32_t pages = 0;
+	for (const BufferPage &page : store->pages)
+		pages += page.buffer.handle != VK_NULL_HANDLE;
+	Check(pages == 1 && store->pages[zone->page].used == 1 && store->ranges[store->pages[zone->page].first].size == VERTEX_DATA_ALIGNMENT * 2,
+		"with the others gone their page is one free piece again, and an empty page is given back");
+	const uint32_t offsets[3] = {4400, 1000, 36}, strides[3] = {44, 8, 0};
+	Check(BaseVertex(offsets, strides, 1) == 100 && BaseVertex(offsets, strides, 3) == 100 && BaseVertex(offsets + 1, strides + 1, 2) == 125 &&
+		BaseVertex(offsets, strides, 0) == 0, "the vertices every stream can skip");
+	// the world's groups of vertices, at multiples of 16 bytes: each moves to a multiple of 36, still apart from the next
+	EngineBuffer world = {};
+	bool apart = WorldVertexOffset(&world, 100) == 100 && WorldVertexOffset(nullptr, 100) == 100;
+	world.vertexStep = 36;
+	uint32_t end = 0, placedEnd = 0;
+	for (uint32_t i = 0; i < 2000; ++i)
+	{
+		const uint32_t start = (end + 15) / 16 * 16, size = 36 * (1 + random() % 300), placed = WorldVertexOffset(&world, start);
+		apart = apart && placed % 36 == 0 && placed >= placedEnd && placed < start + 36;
+		end = start + size;
+		placedEnd = placed + size;
+	}
+	Check(apart, "the world's vertex groups at multiples of a vertex's size, in order and apart");
 	Check(MapEngineBuffer(store, zone, true, 0) == nullptr, "a static buffer can't be mapped");
 	Check(CreateEngineBuffer(store, 0, ENGINE_VERTEX_BUFFER, true, nullptr) == nullptr
 		&& CreateEngineBuffer(store, 64, ENGINE_INDEX_BUFFER, false, nullptr) == nullptr, "an empty buffer, or a static one without data, refused");

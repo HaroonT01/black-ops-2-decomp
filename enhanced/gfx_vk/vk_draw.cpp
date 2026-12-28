@@ -39,7 +39,7 @@ inline bool SameBuffer(const VkDescriptorBufferInfo &a, const VkDescriptorBuffer
 // Set 0 is compatible across this pipeline table. Push at most one contiguous
 // span per binding group. Compare handles and layouts, not engine pointers.
 void PushDrawDescriptors(PassState *state, const PipelineLayout *layout, VkCommandBuffer commands,
-                         const VkDescriptorBufferInfo (&buffers)[PIPELINE_CONSTANT_BUFFERS])
+                         const VkDescriptorBufferInfo (&buffers)[PIPELINE_CONSTANT_BUFFERS], VkBuffer records)
 {
 	DrawBindings &bound = state->bound;
 	const bool initial = !bound.descriptorsValid;
@@ -66,10 +66,13 @@ void PushDrawDescriptors(PassState *state, const PipelineLayout *layout, VkComma
 	}
 	const VkDescriptorBufferInfo camera = LatchBinding(layout->latch, state->context->slot, state->cameraMode);
 	const bool changedCamera = initial || !SameBuffer(bound.camera, camera);
-	if (!changedBuffers && !changedImages && !changedCamera)
+	// (a draw without records leaves the last batch's bound: its shader doesn't declare them)
+	const bool changedRecords = records != VK_NULL_HANDLE && (initial || bound.records != records);
+	if (!changedBuffers && !changedImages && !changedCamera && !changedRecords)
 		return;
+	FlushDraws(state->context);
 
-	VkWriteDescriptorSet writes[3] = {};
+	VkWriteDescriptorSet writes[4] = {};
 	unsigned count = 0;
 	auto span = [&](unsigned binding, unsigned mask, VkDescriptorType type) -> VkWriteDescriptorSet & {
 		auto &write = writes[count++];
@@ -96,6 +99,12 @@ void PushDrawDescriptors(PassState *state, const PipelineLayout *layout, VkComma
 		bound.camera = camera;
 		span(PIPELINE_CAMERA_BINDING, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = &bound.camera;
 	}
+	const VkDescriptorBufferInfo storage = {records, 0, VK_WHOLE_SIZE};
+	if (changedRecords)
+	{
+		bound.records = records;
+		span(PIPELINE_MODEL_BINDING, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &storage;
+	}
 	state->context->device->vk.CmdPushDescriptorSetKHR(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout->handle, 0, count, writes);
 	bound.descriptorsValid = true;
 	++state->stats.descriptorPushes;
@@ -104,7 +113,7 @@ void PushDrawDescriptors(PassState *state, const PipelineLayout *layout, VkComma
 // The pass opened and everything a draw reads bound: the pipeline, dynamic state, descriptors and vertex streams.
 // The command buffer, or null (the draw is counted as skipped).
 VkCommandBuffer BindDraw(PassState *state, PipelineTable *pipelines, VkPrimitiveTopology topology,
-                         const Constants *models = nullptr, uint32_t modelCount = 1)
+                         const Constants *models = nullptr, int32_t *baseVertex = nullptr)
 {
 	PassFormats formats;
 	const VkCommandBuffer commands = PrepareDraw(state, &formats);
@@ -152,6 +161,7 @@ VkCommandBuffer BindDraw(PassState *state, PipelineTable *pipelines, VkPrimitive
 	}
 	if (fresh || pipeline != state->boundPipeline)
 	{
+		FlushDraws(state->context);
 		device->vk.CmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 		state->boundPipeline = pipeline;
 		__builtin_memcpy(&bound.pipeline, &desc, sizeof(desc));
@@ -162,18 +172,21 @@ VkCommandBuffer BindDraw(PassState *state, PipelineTable *pipelines, VkPrimitive
 	const VkViewport viewport = {d3d.x, d3d.y + d3d.height, d3d.width, -d3d.height, d3d.minDepth, d3d.maxDepth};
 	if (fresh || __builtin_memcmp(&bound.viewport, &viewport, sizeof(viewport)) != 0)
 	{
+		FlushDraws(state->context);
 		device->vk.CmdSetViewport(commands, 0, 1, &viewport);
 		bound.viewport = viewport;
 		++stats.dynamicWrites;
 	}
 	if (fresh || __builtin_memcmp(&bound.scissor, &state->scissor, sizeof(state->scissor)) != 0)
 	{
+		FlushDraws(state->context);
 		device->vk.CmdSetScissor(commands, 0, 1, &state->scissor);
 		bound.scissor = state->scissor;
 		++stats.dynamicWrites;
 	}
 	if (fresh || bound.bias != state->depthBiasConstant || bound.slope != state->depthBiasSlope)
 	{
+		FlushDraws(state->context);
 		device->vk.CmdSetDepthBias(commands, state->depthBiasConstant, 0.0f, state->depthBiasSlope);
 		bound.bias = state->depthBiasConstant;
 		bound.slope = state->depthBiasSlope;
@@ -181,12 +194,14 @@ VkCommandBuffer BindDraw(PassState *state, PipelineTable *pipelines, VkPrimitive
 	}
 	if (fresh || bound.reference != state->stencilRef)
 	{
+		FlushDraws(state->context);
 		device->vk.CmdSetStencilReference(commands, VK_STENCIL_FACE_FRONT_AND_BACK, state->stencilRef);
 		bound.reference = state->stencilRef;
 		++stats.dynamicWrites;
 	}
 	if (fresh || bound.mask != state->stencilWriteMask)
 	{
+		FlushDraws(state->context);
 		device->vk.CmdSetStencilWriteMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, state->stencilWriteMask);
 		bound.mask = state->stencilWriteMask;
 		++stats.dynamicWrites;
@@ -196,10 +211,16 @@ VkCommandBuffer BindDraw(PassState *state, PipelineTable *pipelines, VkPrimitive
 	VkDescriptorBufferInfo buffers[PIPELINE_CONSTANT_BUFFERS];
 	for (uint32_t i = 0; i < PIPELINE_CONSTANT_BUFFERS; ++i)
 	{
-		// Only this draw sees the batch. Keep the normal constant bindings free of temporary ring pointers.
+		// A batch's vertex shader reads its models' records. The pixel shader has what they share.
 		if (i == 3 && models)
 		{
-			buffers[i] = {models->buffer, models->offset, MODEL_BYTES * modelCount};
+			const auto &shared = state->sharedRows;
+			if (state->pixelShader != nullptr && state->pixelShader->info.modelRowMask != 0)
+				buffers[i] = {shared.buffer, shared.offset, MODEL_BYTES};
+			else if (bound.descriptorsValid)
+				buffers[i] = bound.buffers[i];  // nothing reads it
+			else
+				buffers[i] = {VK_NULL_HANDLE, 0, VK_WHOLE_SIZE};
 			continue;
 		}
 		// contents set in an earlier recording are uploaded again into this one's ring
@@ -212,7 +233,7 @@ VkCommandBuffer BindDraw(PassState *state, PipelineTable *pipelines, VkPrimitive
 		buffers[i].offset = state->constants[i].buffer != VK_NULL_HANDLE ? state->constants[i].offset : 0;
 		buffers[i].range = state->constants[i].buffer != VK_NULL_HANDLE ? state->constants[i].size : VK_WHOLE_SIZE;
 	}
-	PushDrawDescriptors(state, layout, commands, buffers);
+	PushDrawDescriptors(state, layout, commands, buffers, models ? models->buffer : VK_NULL_HANDLE);
 	// Every pipeline in this table shares a layout. Pushing set 0 leaves compatible set 1 bound.
 	if (bound.set == VK_NULL_HANDLE || ChangedSamplers(bound.samplers, state->samplers) != 0)
 	{
@@ -223,25 +244,40 @@ VkCommandBuffer BindDraw(PassState *state, PipelineTable *pipelines, VkPrimitive
 			++state->skippedDraws;
 			return VK_NULL_HANDLE;
 		}
+		FlushDraws(state->context);
 		BindSamplerSet(layout, commands, set);
 		bound.set = set;
 		__builtin_memcpy(bound.samplers, state->samplers, sizeof(bound.samplers));
 	}
 
 	// the vertex streams the declaration reads, each at its buffer's current copy
-	for (uint32_t i = 0; i < state->vertexLayout->bindingCount; ++i)
+	const uint32_t streams = state->vertexLayout->bindingCount;
+	VkDeviceSize offsets[PIPELINE_MAX_VERTEX_BINDINGS];
+	uint32_t strides[PIPELINE_MAX_VERTEX_BINDINGS];
+	for (uint32_t i = 0; i < streams; ++i)
 	{
 		const uint32_t binding = state->vertexLayout->bindings[i].binding;
-		EngineBuffer *const buffer = binding < PIPELINE_MAX_VERTEX_BINDINGS ? state->streams[binding].buffer : nullptr;
+		const EngineBuffer *const buffer = binding < PIPELINE_MAX_VERTEX_BINDINGS ? state->streams[binding].buffer : nullptr;
 		if (buffer == nullptr)
 		{
 			++state->skippedDraws;
 			return VK_NULL_HANDLE;
 		}
-		const VkDeviceSize offset = EngineBufferOffset(buffer) + state->streams[binding].offset;
-		const VkDeviceSize stride = state->streams[binding].stride;
+		offsets[i] = EngineBufferOffset(buffer) + state->streams[binding].offset;
+		strides[i] = state->streams[binding].stride;
+	}
+	// what all of them can skip goes into the draw (P0226): the next one, elsewhere in the same buffers, binds nothing
+	const uint32_t vertices = baseVertex != nullptr ? BaseVertex(offsets, strides, streams) : 0;
+	if (baseVertex != nullptr)
+		*baseVertex += static_cast<int32_t>(vertices);
+	for (uint32_t i = 0; i < streams; ++i)
+	{
+		const uint32_t binding = state->vertexLayout->bindings[i].binding;
+		const EngineBuffer *const buffer = state->streams[binding].buffer;
+		const VkDeviceSize stride = strides[i], offset = offsets[i] - vertices * stride;
 		if (bound.vertices[binding] != buffer->buffer.handle || bound.offsets[binding] != offset || bound.strides[binding] != stride)
 		{
+			FlushDraws(state->context);
 			device->vk.CmdBindVertexBuffers2(commands, binding, 1, &buffer->buffer.handle, &offset, nullptr, &stride);
 			bound.vertices[binding] = buffer->buffer.handle;
 			bound.offsets[binding] = offset;
@@ -260,19 +296,24 @@ bool RecordIndexed(PassState *state, PipelineTable *pipelines, uint32_t indexCou
 		++state->skippedDraws;
 		return false;
 	}
-	const VkCommandBuffer commands = BindDraw(state, pipelines, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, models, count);
+	const VkCommandBuffer commands = BindDraw(state, pipelines, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, models, &baseVertex);
 	if (commands == VK_NULL_HANDLE)
 		return false;
-	const Device *device = state->context->device;
+	CommandContext *const context = state->context;
 	const VkDeviceSize offset = EngineBufferOffset(state->indexBuffer) + state->indexOffset;
-	if (state->bound.index != state->indexBuffer->buffer.handle || state->bound.indexOffset != offset)
+	if (state->bound.index != state->indexBuffer->buffer.handle)
 	{
-		device->vk.CmdBindIndexBuffer(commands, state->indexBuffer->buffer.handle, offset, VK_INDEX_TYPE_UINT16);
+		FlushDraws(context);
+		context->device->vk.CmdBindIndexBuffer(commands, state->indexBuffer->buffer.handle, 0, VK_INDEX_TYPE_UINT16);
 		state->bound.index = state->indexBuffer->buffer.handle;
-		state->bound.indexOffset = offset;
 		++state->stats.indexBinds;
 	}
-	device->vk.CmdDrawIndexed(commands, indexCount, count, firstIndex, baseVertex, 0);
+	// kept back until something else is recorded: a run of these is one indirect draw
+	if (context->pendingCount == PENDING_DRAWS)
+		FlushDraws(context);
+	state->stats.runs += context->pendingCount == 0;
+	context->pending[context->pendingCount++] = {indexCount, count, firstIndex + static_cast<uint32_t>(offset / 2), baseVertex,
+		models ? static_cast<uint32_t>(models->offset / MODEL_RECORD) : 0};
 	++state->draws;
 	return true;
 }
@@ -284,11 +325,39 @@ void DrawIndexed(PassState *state, PipelineTable *pipelines, uint32_t indexCount
 	RecordIndexed(state, pipelines, indexCount, firstIndex, baseVertex, nullptr, 1);
 }
 
+// Records a storage buffer bound from its start can index: at a multiple of their size.
+bool AllocateModels(CommandContext *context, uint32_t count, Constants *records)
+{
+	if (!AllocateConstants(context, (count + 1) * MODEL_RECORD, records))
+		return false;
+	const uint32_t skip = static_cast<uint32_t>((MODEL_RECORD - records->offset % MODEL_RECORD) % MODEL_RECORD);
+	records->data = static_cast<unsigned char *>(records->data) + skip;
+	records->offset += skip;
+	return true;
+}
+
 bool DrawModelBatch(PassState *state, PipelineTable *pipelines, uint32_t indexCount, uint32_t firstIndex,
                     int32_t baseVertex, const Constants &records, uint32_t count, bool lit)
 {
-	if (count < 2 || count > MODEL_BATCH || !records.buffer || !CanInstanceModels(state, lit))
+	if (count < 1 || count > MODEL_BATCH || !records.buffer || records.offset % MODEL_RECORD != 0 || !CanInstanceModels(state, lit))
 		return false;
+	if (state->pixelShader != nullptr && state->pixelShader->info.modelRowMask != 0)
+	{
+		// what the pixel shader reads of cb3 is the same in every record: the first's, unless the last batch's still does
+		auto &shared = state->sharedRows;
+		const uint32_t from = lit ? 8 * 16 : 4 * 16;
+		if (shared.epoch != state->context->epoch || memcmp(shared.data + from, static_cast<const unsigned char *>(records.data) + from, MODEL_BYTES - from) != 0)
+		{
+			Constants copy;
+			if (!AllocateConstants(state->context, MODEL_BYTES, &copy))
+				return false;
+			memcpy(shared.data, records.data, MODEL_BYTES);
+			memcpy(copy.data, shared.data, MODEL_BYTES);
+			shared.epoch = state->context->epoch;
+			shared.buffer = copy.buffer;
+			shared.offset = copy.offset;
+		}
+	}
 	if (!RecordIndexed(state, pipelines, indexCount, firstIndex, baseVertex, &records, count))
 		return false;
 	++state->stats.modelBatches;
@@ -306,6 +375,8 @@ void Draw(PassState *state, PipelineTable *pipelines, VkPrimitiveTopology topolo
 	const VkCommandBuffer commands = BindDraw(state, pipelines, topology);
 	if (commands == VK_NULL_HANDLE)
 		return;
+	FlushDraws(state->context);
+	++state->stats.runs;
 	state->context->device->vk.CmdDraw(commands, vertexCount, 1, firstVertex, 0);
 	++state->draws;
 }

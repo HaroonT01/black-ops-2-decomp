@@ -76,10 +76,10 @@ function	name	site	slot	interface	method	receiver	confidence
 1405C3090	R_FreeRenderBuffers	1405C3156	2	IUnknown	Release	global:142C0C4B8	medium
 1405C3090	R_FreeRenderBuffers	1405C31A6	2	IUnknown	Release	global:1427D0458	medium
 1405C3090	R_FreeRenderBuffers	1405C322B	2	IUnknown	Release	unknown	medium
-1405C4EF0		1405C51ED	2	IUnknown	Release	store_renderTargets+0x1e8	high
-1405C4EF0		1405C51FF	2	IUnknown	Release	store_renderTargets+0x1f0	high
-1405C4EF0		1405C530F	2	IUnknown	Release	store_renderTargets+0x208	high
-1405C4EF0		1405C5321	2	IUnknown	Release	store_renderTargets+0x210	high
+1405C4EF0	R_UpdateFrontEndDvarOptions	1405C51ED	2	IUnknown	Release	store_renderTargets+0x1e8	high
+1405C4EF0	R_UpdateFrontEndDvarOptions	1405C51FF	2	IUnknown	Release	store_renderTargets+0x1f0	high
+1405C4EF0	R_UpdateFrontEndDvarOptions	1405C530F	2	IUnknown	Release	store_renderTargets+0x208	high
+1405C4EF0	R_UpdateFrontEndDvarOptions	1405C5321	2	IUnknown	Release	store_renderTargets+0x210	high
 1405C6350	R_CreateForInitOrReset	1405C6481	6	ID3D11Device	CreateTexture3D	dx.device	high
 1405C6350	R_CreateForInitOrReset	1405C6544	3	ID3D11Device	CreateBuffer	dx.device	high
 1405C6350	R_CreateForInitOrReset	1405C658B	24	ID3D11Device	CreateQuery	dx.device	high
@@ -247,7 +247,9 @@ function	name	site	slot	interface	method	receiver	confidence
 1405DEB90	Image_CreateCubeTexture_PC	1405DEC1A	5	ID3D11Device	CreateTexture2D	dx.device	high
 1405DEB90	Image_CreateCubeTexture_PC	1405DEC5D	7	ID3D11Device	CreateShaderResourceView	dx.device	high
 1405DEB90	Image_CreateCubeTexture_PC	1405DEC73	2	IUnknown	Release	unknown	medium
-1405DEC90	Image_ReleaseStreamed	1405DED78	1	IUnknown	AddRef	[global:142381008+0x0]	medium
+1405DEC90	R_DelayLoadImage	1405DED78	1	IUnknown	AddRef	[global:142381008+0x0]	medium
+1405DF1E0	Store_SetPicmip	1405DF230	23		slot23	unknown	low
+1405DF1E0	Store_SetPicmip	1405DF240	2	IUnknown	Release	unknown	medium
 1405DF500	R_LockVertexBuffer	1405DF54E	14		slot14	arg0	low
 1405DF580	Load_IndexBuffer	1405DF607	3	ID3D11Device	CreateBuffer	dx.device	high
 1405DF630	Load_VertexBuffer	1405DF6C7	3	ID3D11Device	CreateBuffer	dx.device	high

@@ -13,7 +13,8 @@ bool AddRingBuffer(CommandContext *context, ConstantRing *ring, VkDeviceSize siz
 		return false;
 	BufferDesc desc = {};
 	desc.size = size;
-	desc.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+	desc.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+		VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 	desc.kind = BUFFER_DYNAMIC;
 	if (!CreateBuffer(context->resources, &desc, &ring->buffers[ring->count]))
 		return false;
@@ -88,6 +89,8 @@ VkCommandBuffer BeginContext(CommandContext *context, uint32_t slot, const PassF
 	ConstantRing *ring = &context->rings[slot];
 	ring->current = 0;
 	ring->used = 0;
+	context->pendingCount = 0;
+	context->indirectDraws = 0;
 	++context->epoch;
 	VkCommandBufferBeginInfo begin = {};
 	begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -124,8 +127,32 @@ bool EndContext(CommandContext *context)
 {
 	if (!context->recording)
 		return false;
+	FlushDraws(context);
 	context->recording = false;
 	return context->device->vk.EndCommandBuffer(context->commands[context->slot]) == VK_SUCCESS;
+}
+
+void FlushDraws(CommandContext *context)
+{
+	const uint32_t count = context->pendingCount;
+	if (count == 0)
+		return;
+	context->pendingCount = 0;
+	const Device *device = context->device;
+	const VkCommandBuffer commands = context->commands[context->slot];
+	Constants list;
+	if (device->multiDrawIndirect && count >= INDIRECT_MINIMUM && AllocateConstants(context, count * sizeof(context->pending[0]), &list))
+	{
+		memcpy(list.data, context->pending, count * sizeof(context->pending[0]));
+		device->vk.CmdDrawIndexedIndirect(commands, list.buffer, list.offset, count, sizeof(context->pending[0]));
+		++context->indirectDraws;
+		return;
+	}
+	for (uint32_t i = 0; i < count; ++i)
+	{
+		const VkDrawIndexedIndirectCommand &draw = context->pending[i];
+		device->vk.CmdDrawIndexed(commands, draw.indexCount, draw.instanceCount, draw.firstIndex, draw.vertexOffset, draw.firstInstance);
+	}
 }
 
 bool AllocateConstants(CommandContext *context, VkDeviceSize size, Constants *constants)

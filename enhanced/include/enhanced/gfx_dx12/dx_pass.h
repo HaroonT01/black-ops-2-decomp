@@ -59,6 +59,7 @@ struct DrawStats
 {
 	uint32_t attempts, pipelineLookups, samplerLookups, dynamicWrites, vertexBinds, indexBinds;
 	uint32_t modelBatches, batchedModels;
+	uint32_t runs;  // draw commands recorded: draws with nothing bound between them are one in Vulkan (P0226)
 
 	void Add(const DrawStats &other)
 	{
@@ -70,6 +71,7 @@ struct DrawStats
 		indexBinds += other.indexBinds;
 		modelBatches += other.modelBatches;
 		batchedModels += other.batchedModels;
+		runs += other.runs;
 	}
 };
 
@@ -153,6 +155,7 @@ bool SetConstants(PassState *state, uint32_t slot, const void *data, uint32_t si
 bool UploadConstants(PassState *state, uint32_t slot);
 void DrawIndexed(PassState *state, PipelineTable *pipelines, uint32_t indexCount, uint32_t firstIndex, int32_t baseVertex);
 bool CanInstanceModels(const PassState *state, bool lit);
+bool AllocateModels(CommandContext *context, uint32_t count, Constants *records);
 bool DrawModelBatch(PassState *state, PipelineTable *pipelines, uint32_t indexCount, uint32_t firstIndex,
                     int32_t baseVertex, const Constants &records, uint32_t count, bool lit);
 void Draw(PassState *state, PipelineTable *pipelines, DrawTopology topology, uint32_t vertexCount, uint32_t firstVertex);

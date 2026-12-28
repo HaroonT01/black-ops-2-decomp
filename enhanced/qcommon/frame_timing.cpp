@@ -57,15 +57,15 @@ static bool s_logFailed;
 
 #ifdef T6_EXPLICIT
 // Only the render thread submits, including completed secondary command lists. Sample at presentation, never per draw.
-static unsigned long long s_drawCounts[9];
-static const char *const s_drawLabels[] = {"frames", "attempts", "pipelines", "samplers", "dynamic", "vertex", "index", "model batches", "batched models"};
+static unsigned long long s_drawCounts[10];
+static const char *const s_drawLabels[] = {"frames", "attempts", "pipelines", "samplers", "dynamic", "vertex", "index", "model batches", "batched models", "recorded"};
 void FrameTiming_SubmitDrawStats(const gfx::DrawStats &stats)
 {
 	if (!__atomic_load_n(&s_timingOn, __ATOMIC_RELAXED))
 		return;
 	const unsigned values[] = {1, stats.attempts, stats.pipelineLookups, stats.samplerLookups,
-	                           stats.dynamicWrites, stats.vertexBinds, stats.indexBinds, stats.modelBatches, stats.batchedModels};
-	for (unsigned i = 0; i < 9; ++i)
+	                           stats.dynamicWrites, stats.vertexBinds, stats.indexBinds, stats.modelBatches, stats.batchedModels, stats.runs};
+	for (unsigned i = 0; i < 10; ++i)
 		__atomic_fetch_add(&s_drawCounts[i], values[i], __ATOMIC_RELAXED);
 }
 #endif
@@ -379,7 +379,7 @@ static void FrameTiming_WriteLine(long long now)
 #ifdef T6_EXPLICIT
 	const auto frames = __atomic_exchange_n(&s_drawCounts[0], 0, __ATOMIC_RELAXED);
 	line.Add(" | vk per present");
-	for (unsigned i = 1; i < 9; ++i)
+	for (unsigned i = 1; i < 10; ++i)
 	{
 		const auto count = __atomic_exchange_n(&s_drawCounts[i], 0, __ATOMIC_RELAXED);
 		line.Add(" ");

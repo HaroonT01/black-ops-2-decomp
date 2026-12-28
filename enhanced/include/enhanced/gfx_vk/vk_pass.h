@@ -56,16 +56,18 @@ struct DrawBindings
 	// Actual set 0 values, including temporary model records. Reset with the recording.
 	bool descriptorsValid;
 	VkDescriptorBufferInfo buffers[PIPELINE_CONSTANT_BUFFERS], camera;
+	VkBuffer records;           // the storage buffer of model records
 	VkDescriptorImageInfo images[PIPELINE_TEXTURES];
 	uint8_t samplers[PIPELINE_SAMPLERS];
 	VkBuffer vertices[PIPELINE_MAX_VERTEX_BINDINGS], index;
-	VkDeviceSize offsets[PIPELINE_MAX_VERTEX_BINDINGS], strides[PIPELINE_MAX_VERTEX_BINDINGS], indexOffset;
+	VkDeviceSize offsets[PIPELINE_MAX_VERTEX_BINDINGS], strides[PIPELINE_MAX_VERTEX_BINDINGS];
 };
 
 struct DrawStats
 {
 	uint32_t attempts, pipelineLookups, samplerLookups, dynamicWrites, vertexBinds, indexBinds;
 	uint32_t modelBatches, batchedModels;
+	uint32_t runs;  // draw commands recorded: draws with nothing bound between them are one in Vulkan (P0226)
 	uint32_t descriptorPushes, descriptorsWritten;
 
 	void Add(const DrawStats &other)
@@ -78,6 +80,7 @@ struct DrawStats
 		indexBinds += other.indexBinds;
 		modelBatches += other.modelBatches;
 		batchedModels += other.batchedModels;
+		runs += other.runs;
 		descriptorPushes += other.descriptorPushes;
 		descriptorsWritten += other.descriptorsWritten;
 	}
@@ -127,6 +130,14 @@ struct PassState
 	// GfxCmdBufSourceState, null for the render thread's own.
 	uint32_t cameraMode;
 	const void *drawSource;
+	// The cb3 a batch's pixel shader reads: the rows its models share, uploaded again only when they change (P0226)
+	struct
+	{
+		uint32_t epoch;
+		VkBuffer buffer;
+		VkDeviceSize offset;
+		unsigned char data[MODEL_BYTES];
+	} sharedRows;
 	VkCommandBuffer boundCommands;  // the command buffer boundPipeline was bound in
 	VkPipeline boundPipeline;
 	DrawBindings bound;
@@ -194,8 +205,9 @@ bool UploadConstants(PassState *state, uint32_t slot);
 // DrawIndexed: the pass opened, the pipeline found (made if new), the bindings recorded and the draw.
 void DrawIndexed(PassState *state, PipelineTable *pipelines, uint32_t indexCount, uint32_t firstIndex, int32_t baseVertex);
 // A batch varies the four placement rows and, on lit surfaces, four lighting rows. The pixel shader
-// sees the first record, so every row it uses must be shared by the whole batch.
+// sees the first record, so every row it uses must be shared by the whole batch. `records` come from AllocateModels.
 bool CanInstanceModels(const PassState *state, bool lit);
+bool AllocateModels(CommandContext *context, uint32_t count, Constants *records);
 bool DrawModelBatch(PassState *state, PipelineTable *pipelines, uint32_t indexCount, uint32_t firstIndex,
                     int32_t baseVertex, const Constants &records, uint32_t count, bool lit);
 // Draw (non-indexed) with the topology IASetPrimitiveTopology set: the same binding as DrawIndexed, no index buffer.

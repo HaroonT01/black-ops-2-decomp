@@ -10,11 +10,11 @@ interface	method	sites	functions
 	slot114	4	4
 	slot15	3	3
 	slot12	3	2
+	slot23	3	3
 	slot13	2	2
 	slot4	2	1
 	slot3	2	1
 	slot14	2	2
-	slot23	2	2
 	slot43	1	1
 	slot36	1	1
 	slot35	1	1
@@ -92,6 +92,6 @@ IDXGISwapChain	ResizeTarget	3	1
 IDXGISwapChain	GetBuffer	2	2
 IDXGISwapChain	Release	1	1
 IDXGISwapChain	ResizeBuffers	1	1
-IUnknown	Release	184	60
+IUnknown	Release	185	61
 IUnknown	AddRef	6	2
 IUnknown	QueryInterface	1	1

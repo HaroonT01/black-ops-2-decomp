@@ -164,7 +164,7 @@ static void Vk_BeginSceneLatch(const GfxBackEndData *data,const GfxViewInfo *vie
     EnterCriticalSection(&s_criticalSectionDxDevice);
     if(gfx::PassState *pass=gfx::RendererPass(gfx::g_renderer,DX(context))){
         gfx::EndPass(pass);
-        const gfx::CommandContext *context=pass->context;
+        gfx::CommandContext *context=pass->context;
         gfx::BeginLatch(&gfx::g_renderer->latch,gfx::CurrentCommands(context),context->slot,mode,*params);
     }
     LeaveCriticalSection(&s_criticalSectionDxDevice);

@@ -391,7 +391,9 @@ function	name	site	slot	interface	method	receiver	confidence
 14073BAA0	Image_CreateCubeTexture_PC	14073BB2A	5	ID3D11Device	CreateTexture2D	dx.device	high
 14073BAA0	Image_CreateCubeTexture_PC	14073BB6D	7	ID3D11Device	CreateShaderResourceView	dx.device	high
 14073BAA0	Image_CreateCubeTexture_PC	14073BB83	2	IUnknown	Release	unknown	medium
-14073BBA0	Image_ReleaseStreamed	14073BC88	1	IUnknown	AddRef	[global:142838208+0x0]	medium
+14073BBA0	R_DelayLoadImage	14073BC88	1	IUnknown	AddRef	[global:142838208+0x0]	medium
+14073C0F0	Store_SetPicmip	14073C140	23		slot23	unknown	low
+14073C0F0	Store_SetPicmip	14073C150	2	IUnknown	Release	unknown	medium
 14073CC00	R_GetBackBufferData	14073CC3B	9	IDXGISwapChain	GetBuffer	dx.swapChain	high
 14073CC00	R_GetBackBufferData	14073CC51	10		slot10	unknown	low
 14073CC00	R_GetBackBufferData	14073CC5F	7		slot7	unknown	low
