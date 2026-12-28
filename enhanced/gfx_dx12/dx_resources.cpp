@@ -264,7 +264,9 @@ bool CreateBuffer(Resources *resources, const BufferDesc *desc, Buffer *buffer)
 	buffer->memory.range = MEMORY_NO_RANGE;
 	if (desc->size == 0)
 		return false;
-	const D3D12_RESOURCE_DESC info = BufferResource(desc->size);
+	D3D12_RESOURCE_DESC info = BufferResource(desc->size);
+	if (desc->kind == BUFFER_STATIC && (desc->usage & BUFFER_USE_STORAGE))
+		info.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 	const DeviceSize size = AlignUp(desc->size, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
 	const uint32_t type = desc->kind == BUFFER_STATIC ? MEMORY_BUFFERS : desc->kind == BUFFER_READBACK ? MEMORY_READBACK : MEMORY_UPLOAD;
 	const D3D12_RESOURCE_STATES state = desc->kind == BUFFER_STATIC ? D3D12_RESOURCE_STATE_COMMON

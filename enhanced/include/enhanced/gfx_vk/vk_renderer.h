@@ -16,6 +16,7 @@
 #include "enhanced/gfx_vk/vk_pass.h"
 #include "enhanced/gfx_vk/vk_state.h"
 #include "enhanced/gfx_vk/vk_timing.h"
+#include "enhanced/gfx_vk/vk_skin.h"
 
 namespace gfx {
 
@@ -38,6 +39,7 @@ struct Renderer
 	ShaderStore shaders;  // its compiler arena is allocated with the renderer
 	BufferStore buffers;
 	QueryStore queries;   // occlusion queries and the event queries used as fences
+	ModelSkinner skinner; // animated models bent by the GPU (P0223)
 	GpuTimer timer;       // the GPU's time for each part of a frame (P0222)
 	bool timeGpu;         // from the next frame on
 	GpuTimesFunction gpuTimes;

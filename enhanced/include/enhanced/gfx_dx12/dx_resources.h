@@ -31,7 +31,7 @@ struct FormatInfo
 bool DescribeDxgiFormat(uint32_t dxgiFormat, FormatInfo *info);
 
 enum BufferKind : uint32_t { BUFFER_STATIC, BUFFER_DYNAMIC, BUFFER_STAGING, BUFFER_READBACK };
-constexpr uint32_t BUFFER_USE_VERTICES = 1, BUFFER_USE_INDICES = 2;
+constexpr uint32_t BUFFER_USE_VERTICES = 1, BUFFER_USE_INDICES = 2, BUFFER_USE_STORAGE = 4;
 
 struct BufferDesc
 {

@@ -121,6 +121,7 @@ void R_ToggleSmpFrameCmd(unsigned int type)
 	R_ToggleSmpFrame();
 #ifdef T6_EXPLICIT
 	R_VkFrameHandedOver();  // P0166
+	R_VkSkinFrameStart();   // P0223
 #endif
 	Sys_WakeRenderer(data);
 	Sys_LeaveCriticalSection(CRITSECT_DXCONTEXT);

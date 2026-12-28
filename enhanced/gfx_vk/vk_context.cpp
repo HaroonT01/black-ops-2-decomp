@@ -13,7 +13,7 @@ bool AddRingBuffer(CommandContext *context, ConstantRing *ring, VkDeviceSize siz
 		return false;
 	BufferDesc desc = {};
 	desc.size = size;
-	desc.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+	desc.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 	desc.kind = BUFFER_DYNAMIC;
 	if (!CreateBuffer(context->resources, &desc, &ring->buffers[ring->count]))
 		return false;
@@ -31,6 +31,8 @@ bool CreateContext(CommandContext *context, Device *device, Resources *resources
 	context->kind = kind;
 	context->ringSize = ringSize != 0 ? ringSize : 4ull << 20;
 	context->alignment = device->properties.limits.minUniformBufferOffsetAlignment;
+	if (context->alignment < device->properties.limits.minStorageBufferOffsetAlignment)  // (powers of two, both)
+		context->alignment = device->properties.limits.minStorageBufferOffsetAlignment;
 	if (context->alignment == 0)
 		context->alignment = 1;
 	for (uint32_t slot = 0; slot < FRAME_SLOTS; ++slot)

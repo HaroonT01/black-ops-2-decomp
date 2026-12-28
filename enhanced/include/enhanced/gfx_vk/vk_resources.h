@@ -56,7 +56,8 @@ enum BufferKind : uint32_t
 	BUFFER_READBACK,  // host-visible (and cached where possible), a copy's destination
 };
 
-constexpr VkBufferUsageFlags BUFFER_USE_VERTICES = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, BUFFER_USE_INDICES = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+constexpr VkBufferUsageFlags BUFFER_USE_VERTICES = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, BUFFER_USE_INDICES = VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                             BUFFER_USE_STORAGE = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 
 struct BufferDesc
 {

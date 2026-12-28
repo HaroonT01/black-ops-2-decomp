@@ -3,6 +3,8 @@
 under enhanced/include/enhanced/gfx_dx12/, the HDR picture's (every renderer's) in enhanced/include/enhanced/.
 
     python tools/shaders/compile_d3d12.py                on Windows, with its d3dcompiler_47.dll: writes the headers
+    python tools/shaders/compile_d3d12.py --to DIR       on Windows: writes DIR/<file>.<entry>.dxbc instead (the shaders
+                                                         job keeps them, for a machine without Windows)
     python3 tools/shaders/compile_d3d12.py --from DIR    from DIR/<file>.<entry>.dxbc, compiled elsewhere
     python3 tools/shaders/compile_d3d12.py --check       fails when a header is of another version of its source
 
@@ -21,7 +23,8 @@ HEADERS = ROOT / "enhanced" / "include" / "enhanced"
 SHADERS = {"mips": ("gfx_dx12", [("vs_main", "vs_4_0", "MIPS_VS"), ("ps_main", "ps_4_0", "MIPS_PS")]),
            "hdr": (".", [("apply_ps", "ps_4_0", "HDR_APPLY_PS"), ("apply_hq_ps", "ps_4_0", "HDR_APPLY_HQ_PS"),
                          ("screen_vs", "vs_4_0", "HDR_SCREEN_VS"), ("present_ps", "ps_4_0", "HDR_PRESENT_PS"),
-                         ("sdr_ps", "ps_4_0", "HDR_SDR_PS")])}
+                         ("sdr_ps", "ps_4_0", "HDR_SDR_PS")]),
+           "model_skin": ("gfx_dx12", [("skin_cs", "cs_5_0", "MODEL_SKIN_CS")])}
 
 
 def compile_windows(source, entry, profile):
@@ -40,6 +43,13 @@ def compile_windows(source, entry, profile):
 
 
 def main():
+    if "--to" in sys.argv:
+        folder = Path(sys.argv[sys.argv.index("--to") + 1])
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, (_, entries) in SHADERS.items():
+            for entry, profile, _ in entries:
+                (folder / f"{name}.{entry}.dxbc").write_bytes(compile_windows(SOURCES / f"{name}.hlsl", entry, profile))
+        return
     for name, (folder, entries) in SHADERS.items():
         source, header = SOURCES / f"{name}.hlsl", HEADERS / folder / f"{name}_dxbc.h"
         digest = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()

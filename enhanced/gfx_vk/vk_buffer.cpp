@@ -46,10 +46,10 @@ void DestroyBufferStore(BufferStore *store)
 	store->resources = nullptr;
 }
 
-EngineBuffer *CreateEngineBuffer(BufferStore *store, uint32_t size, EngineBufferUse use, bool dynamic, const void *initial)
+namespace {
+
+EngineBuffer *NewBuffer(BufferStore *store, uint32_t size, EngineBufferUse use, bool dynamic, decltype(BufferDesc::usage) usage, const void *initial)
 {
-	if (size == 0 || (!dynamic && initial == nullptr))
-		return nullptr;
 	Lock lock(&store->lock);
 	if (store->freeCount == 0)
 		return nullptr;
@@ -61,17 +61,31 @@ EngineBuffer *CreateEngineBuffer(BufferStore *store, uint32_t size, EngineBuffer
 	buffer->dynamic = dynamic;
 	BufferDesc desc = {};
 	desc.size = static_cast<DeviceSize>(size) * buffer->regions;
-	desc.usage = use == ENGINE_INDEX_BUFFER ? BUFFER_USE_INDICES : BUFFER_USE_VERTICES;
+	desc.usage = usage;
 	desc.kind = dynamic ? BUFFER_DYNAMIC : BUFFER_STATIC;
 	if (!CreateBuffer(store->resources, &desc, &buffer->buffer))
 		return nullptr;
-	if (!dynamic && !UploadBuffer(store->resources, &buffer->buffer, 0, initial, size))
+	if (initial != nullptr && !dynamic && !UploadBuffer(store->resources, &buffer->buffer, 0, initial, size))
 	{
 		DestroyBuffer(store->resources, &buffer->buffer);
 		return nullptr;
 	}
 	--store->freeCount;
 	return buffer;
+}
+
+}  // namespace
+
+EngineBuffer *CreateEngineBuffer(BufferStore *store, uint32_t size, EngineBufferUse use, bool dynamic, const void *initial)
+{
+	if (size == 0 || (!dynamic && initial == nullptr))
+		return nullptr;
+	return NewBuffer(store, size, use, dynamic, use == ENGINE_INDEX_BUFFER ? BUFFER_USE_INDICES : BUFFER_USE_VERTICES, initial);
+}
+
+EngineBuffer *CreateGpuVertexBuffer(BufferStore *store, uint32_t size)
+{
+	return size != 0 ? NewBuffer(store, size, ENGINE_VERTEX_BUFFER, false, BUFFER_USE_VERTICES | BUFFER_USE_STORAGE, nullptr) : nullptr;
 }
 
 void *MapEngineBuffer(BufferStore *store, EngineBuffer *buffer, bool discard, uint32_t frame)

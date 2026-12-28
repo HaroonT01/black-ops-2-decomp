@@ -18,6 +18,8 @@
 #include "enhanced/gfx_vk/vk_target.h"
 #include "enhanced/gfx_vk/vk_query.h"
 #include "enhanced/gfx_vk/vk_timing.h"
+#include "enhanced/gfx_vk/vk_skin.h"
+#include "skin_reference.h"
 #include "enhanced/gfx_vk/vk_pass.h"
 #include "enhanced/gfx_vk/vk_model_batch.h"
 #include "enhanced/gfx_vk/vk_latch.h"
@@ -1976,6 +1978,170 @@ static void RunTimes(Device *device)
 	delete timer;
 }
 
+// -- animated models bent by the GPU (vk_skin.cpp, model_skin.comp)
+static std::vector<std::vector<SkinInput>> s_skinSurfaces;
+static int s_skinWrites;
+static void WriteTestSurface(const void *surface, uint32_t *vertices)
+{
+	const auto &from = *static_cast<const std::vector<SkinInput> *>(surface);
+	memcpy(vertices, from.data(), from.size() * sizeof(SkinInput));
+	++s_skinWrites;
+}
+
+static void RunSkinning(Device *device)
+{
+	std::printf("-- animated models bent by the GPU\n");
+	if (!device->compute)
+	{
+		std::printf("(this device's queue runs no compute shaders)\n");
+		return;
+	}
+	Allocator *allocator = new Allocator;
+	InitAllocator(allocator, device, 0);
+	Resources *resources = new Resources;
+	InitResources(resources, device, allocator, 0);
+	BufferStore *buffers = new BufferStore;
+	InitBufferStore(buffers, resources);
+	CommandContext *context = new CommandContext;
+	ModelSkinner *skinner = new ModelSkinner;
+	bool ok = CreateContext(context, device, resources, CONTEXT_IMMEDIATE, 0) && CreateSkinner(skinner, resources);
+	Check(ok, "the skinning pipeline made");
+	uint32_t seed = 12345;
+	auto random = [&seed]() { return seed = seed * 1664525u + 1013904223u; };
+	auto real = [&](float range) { return (static_cast<float>(random() >> 8) / 8388608.0f - 1.0f) * range; };
+	enum : uint32_t { BONES = 40, SURFACES = 60, CACHE = 200000 };
+	// surfaces of every size there is, from one vertex to more than a page has left
+	s_skinSurfaces.assign(SURFACES, {});
+	uint32_t total = 0;
+	for (uint32_t s = 0; s < SURFACES; ++s)
+	{
+		const uint32_t count = s == 0 ? 65535 : s == 1 ? 40000 : s < 10 ? s : 1 + (random() >> 8) % 1500;
+		total += count;
+		auto &surface = s_skinSurfaces[s];
+		surface.resize(count);
+		for (SkinInput &v : surface)
+		{
+			for (float &x : v.xyz)
+				x = real(100.0f);
+			v.sign = random() & 256 ? 1.0f : -1.0f;
+			v.color = random();
+			v.texCoord = random();
+			v.normal = random();
+			v.tangent = random();
+			const uint32_t others = (random() >> 8) % 4;  // bones after the first
+			v.bones = (random() >> 8) % BONES;
+			v.weights = v.lastWeight = 0;
+			for (uint32_t i = 1; i <= others; ++i)
+			{
+				v.bones |= (random() >> 8) % BONES << (8 * i);
+				const uint32_t weight = (random() >> 8) % 21845;
+				if (i < 3)
+					v.weights |= weight << (16 * (i - 1));
+				else
+					v.lastWeight = weight;
+			}
+		}
+	}
+	EngineBuffer *out = CreateGpuVertexBuffer(buffers, CACHE * 32);
+	Buffer readback;
+	BufferDesc desc = {};
+	desc.size = CACHE * 32;
+	desc.kind = BUFFER_READBACK;
+	ok = ok && out != nullptr && total < CACHE && CreateBuffer(resources, &desc, &readback);
+	std::vector<unsigned char> engine(CACHE * 32);
+	std::vector<SkinOutput> expected(CACHE);
+	uint32_t wrong = 0, compared = 0;
+	for (int round = 0; ok && round < 3; ++round)
+	{
+		SkinFrame *frame = &skinner->frames[round & 1];
+		uint32_t at = 0;
+		for (uint32_t s = 0; ok && s < SURFACES; ++s)
+		{
+			const auto &surface = s_skinSurfaces[s];
+			const uint32_t count = static_cast<uint32_t>(surface.size());
+			if (s % 7 == 3)  // one the engine bent itself
+			{
+				for (uint32_t i = 0; i < count * 32; ++i)
+					engine[at * 32 + i] = static_cast<unsigned char>(random() >> 16);
+				memcpy(&expected[at], &engine[at * 32], count * 32);
+				AddSkinCopy(frame, at * 32, count * 32);
+			}
+			else
+			{
+				uint32_t first;
+				float *bones = TakeSkinBones(frame, BONES, &first);
+				SkinSurface place;
+				ok = bones != nullptr && FindSkinSurface(skinner, &surface, count, WriteTestSurface, &place) && AddSkinJob(frame, place, first, at, count);
+				for (uint32_t i = 0; ok && i < BONES * 12; ++i)
+					bones[i] = real(i % 12 < 9 ? 1.0f : 5000.0f);
+				for (uint32_t i = 0; ok && i < count; ++i)
+					SkinVertex(surface[i], bones, &expected[at + i]);
+			}
+			at += count;
+		}
+		FlushUploads(resources);
+		VkCommandBuffer commands = VK_NULL_HANDLE;
+		ok = ok && BeginFrame(device, &commands) == FRAME_OK;
+		if (!ok)
+			break;
+		commands = BeginContext(context, device->frameNumber % FRAME_SLOTS, nullptr);
+		RecordSkinning(skinner, frame, context, &out->buffer, engine.data(), at * 32);
+		ok = frame->jobCount == 0 && frame->copyCount == 0 && frame->boneCount == 0;
+		VkMemoryBarrier2 barrier = {};
+		barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+		barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+		barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+		barrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+		barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+		VkDependencyInfo dependency = {};
+		dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		dependency.memoryBarrierCount = 1;
+		dependency.pMemoryBarriers = &barrier;
+		device->vk.CmdPipelineBarrier2(commands, &dependency);
+		const VkBufferCopy region = {0, 0, at * 32ull};
+		device->vk.CmdCopyBuffer(commands, out->buffer.handle, readback.handle, 1, &region);
+		EndContext(context);
+		uint32_t count;
+		const VkCommandBuffer *list = ContextCommands(context, &count);
+		ok = EndFrame(device, list, count) == FRAME_OK && ok;
+		device->vk.DeviceWaitIdle(device->handle);
+		const auto *got = static_cast<const SkinOutput *>(readback.memory.mapped);
+		for (uint32_t i = 0; i < at; ++i)
+			wrong += memcmp(&got[i], &expected[i], 32) != 0;
+		compared += at;
+	}
+	std::printf("     %u vertices in three frames, %u different\n", compared, wrong);
+	Check(ok && compared != 0 && wrong == 0, "every vertex is the CPU's, bit for bit, in frames that mix jobs and copies");
+	const uint32_t bent = SURFACES - SURFACES / 7 - (SURFACES % 7 > 3 ? 1 : 0);
+	Check(ok && s_skinWrites == static_cast<int>(bent) && skinner->pages[1].live != 0 && skinner->pages[2].buffer.size == 0, "each surface uploaded once, in two pages");
+	// unloaded: the pages are used again once the frames that may read them are done
+	for (const auto &surface : s_skinSurfaces)
+		ReleaseSkinSurface(skinner, &surface);
+	bool empty = skinner->surfaceCount == 0 && skinner->pages[0].live == 0 && skinner->pages[1].live == 0;
+	SkinSurface place = {};
+	ok = ok && FindSkinSurface(skinner, &s_skinSurfaces[1], 40000, WriteTestSurface, &place) && !(place.page == 0 && place.firstVertex == 0);
+	ReleaseSkinSurface(skinner, &s_skinSurfaces[1]);
+	for (int i = 0; ok && i < 3; ++i)
+	{
+		VkCommandBuffer commands = VK_NULL_HANDLE;
+		ok = BeginFrame(device, &commands) == FRAME_OK && EndFrame(device) == FRAME_OK;
+	}
+	device->vk.DeviceWaitIdle(device->handle);
+	ok = ok && FindSkinSurface(skinner, &s_skinSurfaces[1], 40000, WriteTestSurface, &place) && place.page == 0 && place.firstVertex == 0;
+	Check(ok && empty, "released surfaces give their room back, but not to a frame that may still read it");
+	DestroyBuffer(resources, &readback);
+	DestroySkinner(skinner);
+	DestroyBufferStore(buffers);
+	DestroyContext(context);
+	DestroyResources(resources);
+	DestroyAllocator(allocator);
+	delete skinner;
+	delete context;
+	delete buffers;
+	delete resources;
+	delete allocator;
+}
+
 // -- bound state and render passes (vk_pass.cpp), in real frames
 static bool AllPixels(const std::vector<unsigned char> &pixels, unsigned char r, unsigned char g, unsigned char b, unsigned char a)
 {
@@ -3573,6 +3739,7 @@ int main(int argc, char **argv)
 	RunTargets(&device);
 	RunQueries(&device);
 	RunTimes(&device);
+	RunSkinning(&device);
 	RunPasses(&device);
 	RunCopies(&device);
 	RunDynamicTextures(&device);

@@ -128,6 +128,7 @@ constexpr AspectFlags ASPECT_COLOR = VK_IMAGE_ASPECT_COLOR_BIT, ASPECT_DEPTH = V
 	X(CmdDraw) \
 	X(CmdDrawIndexed) \
 	X(CmdDispatch) \
+	X(CmdPushConstants) \
 	X(WaitSemaphores) \
 	X(GetSemaphoreCounterValue) \
 	X(CmdSetViewport) \

@@ -13,6 +13,8 @@ void R_VkFrameStart();
 void R_VkHandOffWaits(bool over);
 // The main thread, as it hands the frame to the render thread.
 void R_VkFrameHandedOver();
+// P0223 (r_model_skin.cpp): the front end's next frame has nothing to bend yet.
+void R_VkSkinFrameStart();
 // The render thread, as it starts on a frame (the main thread hands over no other until it is done).
 void R_VkFrameDrawn();
 

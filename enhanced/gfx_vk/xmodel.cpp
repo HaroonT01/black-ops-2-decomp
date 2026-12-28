@@ -14,6 +14,8 @@ void XModelReleaseResources(XModel *model)
 	for (unsigned int i = 0; i < model->numsurfs; ++i)
 	{
 		StoreXSurface *surf = &model->surfs[i];
+		if (renderer != nullptr)
+			gfx::ReleaseSkinSurface(&renderer->skinner, surf);
 		if (surf->vb0 && renderer != nullptr)
 			gfx::ReleaseEngineBuffer(&renderer->buffers, reinterpret_cast<gfx::EngineBuffer *>(surf->vb0), gfx::ReleaseFrame());
 		surf->vb0 = nullptr;
