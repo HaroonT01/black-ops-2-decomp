@@ -32,6 +32,9 @@ struct ShaderBindings
 	uint32_t cameraBinding = 0xFFFFFFFFu;
 	uint32_t modelBinding = 0;              // the variants with records: a storage block, in the constants' set
 	uint32_t allSet = 2, imagesBinding = 0, samplersBinding = 1;  // SHADER_RECORDS: every image and every sampler
+	// Direct3D's infinities, NaN and signed zeros, which a Vulkan driver may otherwise assume there are none of; needs the
+	// device's shaderSignedZeroInfNanPreserveFloat32.
+	bool exactFloats = false;
 };
 
 enum : uint32_t { NO_CAMERA_BINDING = 0xFFFFFFFFu };

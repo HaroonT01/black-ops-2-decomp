@@ -151,6 +151,20 @@ void Record(PassState *state, Barriers *barriers)
 	dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
 	dependency.imageMemoryBarrierCount = barriers->count;
 	dependency.pImageMemoryBarriers = barriers->items;
+	VkMemoryBarrier2 all = {};
+	if (context->device->test & TEST_FULL_BARRIERS)
+	{
+		all.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+		all.srcStageMask = all.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+		all.srcAccessMask = all.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+		for (uint32_t i = 0; i < barriers->count; ++i)
+		{
+			barriers->items[i].srcStageMask = barriers->items[i].dstStageMask = all.srcStageMask;
+			barriers->items[i].srcAccessMask = barriers->items[i].dstAccessMask = all.srcAccessMask;
+		}
+		dependency.memoryBarrierCount = 1;
+		dependency.pMemoryBarriers = &all;
+	}
 	context->device->vk.CmdPipelineBarrier2(CurrentCommands(context), &dependency);
 	barriers->count = 0;
 }
@@ -195,6 +209,7 @@ void BeginRendering(PassState *state, TargetView *const *colors, uint32_t colorC
 	ToAttachment(state, &barriers, depth);
 	Record(state, &barriers);
 
+	const bool late = context->device->test & TEST_LATE_CLEARS;
 	VkRenderingAttachmentInfo colorInfo[CONTEXT_MAX_COLOR_TARGETS] = {};
 	VkRenderingAttachmentInfo depthInfo = {}, stencilInfo = {};
 	uint32_t width = UINT32_MAX, height = UINT32_MAX;
@@ -206,7 +221,7 @@ void BeginRendering(PassState *state, TargetView *const *colors, uint32_t colorC
 			continue;  // an unbound slot: imageView stays null
 		info.imageView = AttachmentView(state, colors[i]);
 		info.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-		info.loadOp = clearColor[i] ? VK_ATTACHMENT_LOAD_OP_CLEAR : colorDefined[i] ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+		info.loadOp = clearColor[i] && !late ? VK_ATTACHMENT_LOAD_OP_CLEAR : colorDefined[i] ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 		info.clearValue.color = colorValue[i];
 		// the back buffer is the swapchain image, as large as the window now is: the engine's idea of its size (the
@@ -227,14 +242,14 @@ void BeginRendering(PassState *state, TargetView *const *colors, uint32_t colorC
 		depthInfo.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 		depthInfo.imageView = depth->view;
 		depthInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-		depthInfo.loadOp = (clearDepthFlags & CLEAR_DEPTH) ? VK_ATTACHMENT_LOAD_OP_CLEAR : depthDefined ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+		depthInfo.loadOp = (clearDepthFlags & CLEAR_DEPTH) && !late ? VK_ATTACHMENT_LOAD_OP_CLEAR : depthDefined ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 		depthInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 		depthInfo.clearValue.depthStencil = depthValue;
 		rendering.pDepthAttachment = &depthInfo;
 		if (depth->aspect & VK_IMAGE_ASPECT_STENCIL_BIT)
 		{
 			stencilInfo = depthInfo;
-			stencilInfo.loadOp = (clearDepthFlags & CLEAR_STENCIL) ? VK_ATTACHMENT_LOAD_OP_CLEAR : depthDefined ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+			stencilInfo.loadOp = (clearDepthFlags & CLEAR_STENCIL) && !late ? VK_ATTACHMENT_LOAD_OP_CLEAR : depthDefined ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 			rendering.pStencilAttachment = &stencilInfo;
 		}
 		width = depth->width < width ? depth->width : width;
@@ -245,6 +260,28 @@ void BeginRendering(PassState *state, TargetView *const *colors, uint32_t colorC
 	rendering.renderArea.extent.width = width;
 	rendering.renderArea.extent.height = height;
 	context->device->vk.CmdBeginRendering(CurrentCommands(context), &rendering);
+	if (late)
+	{
+		VkClearAttachment clears[CONTEXT_MAX_COLOR_TARGETS + 1] = {};
+		uint32_t count = 0;
+		for (uint32_t i = 0; i < colorCount; ++i)
+			if (colors[i] != nullptr && clearColor[i])
+			{
+				clears[count].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+				clears[count].colorAttachment = i;
+				clears[count++].clearValue.color = colorValue[i];
+			}
+		if (depth != nullptr && clearDepthFlags != 0)
+		{
+			clears[count].aspectMask = (clearDepthFlags & CLEAR_DEPTH ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) |
+				(clearDepthFlags & CLEAR_STENCIL ? depth->aspect & VK_IMAGE_ASPECT_STENCIL_BIT : 0);
+			clears[count].clearValue.depthStencil = depthValue;
+			count += clears[count].aspectMask != 0;
+		}
+		const VkClearRect whole = {rendering.renderArea, 0, 1};
+		if (count != 0)
+			context->device->vk.CmdClearAttachments(CurrentCommands(context), count, clears, 1, &whole);
+	}
 	++state->passes;
 }
 

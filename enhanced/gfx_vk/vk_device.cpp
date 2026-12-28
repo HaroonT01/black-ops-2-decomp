@@ -487,6 +487,30 @@ bool CreateDevice(Device *device, const Host *host)
 	                                   &offered, &latencyFeatures, extensions, &extensionCount, nullptr);
 	if (HasExtension(offered, VK_EXT_HDR_METADATA_EXTENSION_NAME))
 		extensions[extensionCount++] = VK_EXT_HDR_METADATA_EXTENSION_NAME;
+	VkPhysicalDeviceImageCompressionControlFeaturesEXT compression = {};
+	compression.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT;
+	if (host->test & TEST_UNCOMPRESSED && HasExtension(offered, VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME))
+	{
+		VkPhysicalDeviceFeatures2 ask = {};
+		ask.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		ask.pNext = &compression;
+		device->vki.GetPhysicalDeviceFeatures2(device->physical, &ask);
+		if (compression.imageCompressionControl)
+		{
+			extensions[extensionCount++] = VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME;
+			compression.pNext = features13.pNext;
+			features13.pNext = &compression;
+			device->compressionControl = true;
+		}
+	}
+	device->test = host->test;
+	if (host->test != 0)
+	{
+		char text[120];
+		sprintf(text, "Vulkan: r_vkTest %u%s", host->test, !(host->test & TEST_UNCOMPRESSED) ? "" : device->compressionControl
+			? ", targets uncompressed (VK_EXT_image_compression_control)" : ", targets made storage images (no VK_EXT_image_compression_control)");
+		Message(device, text);
+	}
 	VkPhysicalDeviceFaultFeaturesEXT fault = {};
 	fault.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
 	if (HasExtension(offered, VK_EXT_DEVICE_FAULT_EXTENSION_NAME))
@@ -529,6 +553,7 @@ bool CreateDevice(Device *device, const Host *host)
 	properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
 	properties2.pNext = &limits;
 	device->vki.GetPhysicalDeviceProperties2(device->physical, &properties2);
+	device->exactFloats = limits.shaderSignedZeroInfNanPreserveFloat32 == VK_TRUE;
 	device->allResources = available12.runtimeDescriptorArray && available12.shaderSampledImageArrayNonUniformIndexing
 		&& available12.descriptorBindingPartiallyBound && available12.descriptorBindingSampledImageUpdateAfterBind
 		&& available12.descriptorBindingUpdateUnusedWhilePending
@@ -992,6 +1017,8 @@ FrameStatus EndFrame(Device *device, const VkCommandBuffer *commands, uint32_t c
 		return FRAME_FAILED;
 	slot->submitted = true;
 	++device->frameNumber;
+	if (device->test & TEST_WAIT)
+		WaitDeviceIdle(device);
 	VkPresentInfoKHR presentInfo = {};
 	presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
 	presentInfo.waitSemaphoreCount = 1;

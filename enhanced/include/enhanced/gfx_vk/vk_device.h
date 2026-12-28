@@ -189,6 +189,7 @@ struct Host
 	// The window's drawable size now (its client area), for a renderer to notice a swapchain that no longer fits it
 	// when the window system doesn't say so (a swapchain made before the window got its size). May be null.
 	bool (*windowSize)(const Host *host, uint32_t *width, uint32_t *height);
+	uint32_t test;                                  // DeviceTest bits (r_vkTest)
 };
 
 enum : uint32_t { ALL_IMAGES = 16384 };  // places in the table of every image (P0227)
@@ -259,6 +260,9 @@ struct Device
 	// serialize, and the render thread's frames and the uploads of any thread share the one queue (SubmitToQueue,
 	// PresentToQueue, WaitDeviceIdle)
 	mutable volatile int queueLock;
+	volatile uint32_t test;           // DeviceTest bits (r_vkTest)
+	bool exactFloats;                 // shaders may ask for exact infinities, NaN and signed zeros (dxbc_spirv.h)
+	bool compressionControl;          // VK_EXT_image_compression_control: an image can be made uncompressed
 	mutable volatile bool lost;  // a call said VK_ERROR_DEVICE_LOST: nothing more will be drawn (said in the log, once: DeviceLost)
 	PFN_vkGetDeviceFaultInfoEXT faultInfo;  // what the driver knows of it (VK_EXT_device_fault), or null
 };
@@ -274,6 +278,15 @@ struct SwapchainDesc
 	// (a borderless window's), or null to fail instead. CreateSwapchain then sets Device::exclusiveRefused.
 	const void *refusedNext;
 	float hdrPeak;           // above 0: the HDR10 signal if the surface has it, for a display with this peak in nits
+};
+
+// What to rule out when a graphics card draws something wrong that a software one doesn't (r_vkTest, P0233).
+enum DeviceTest : uint32_t
+{
+	TEST_UNCOMPRESSED = 1,   // render targets the driver keeps uncompressed (at the start only)
+	TEST_WAIT = 2,           // the GPU done with each frame before the next is begun
+	TEST_FULL_BARRIERS = 4,  // every barrier waits for everything
+	TEST_LATE_CLEARS = 8,    // a pass clears its targets inside itself, not as it loads them
 };
 
 enum FrameStatus : uint32_t

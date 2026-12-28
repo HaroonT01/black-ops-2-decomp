@@ -2157,6 +2157,8 @@ bool DxbcToSpirv(const void *dxbcData, size_t size, const ShaderBindings &bindin
 	Emit(out, OpCapability, 1);  // Shader
 	if (c->iface.discards)
 		Emit(out, OpCapability, 5379);  // DemoteToHelperInvocation
+	if (bindings.exactFloats)
+		Emit(out, OpCapability, 4466);  // SignedZeroInfNanPreserve
 	if (allBound)
 	{
 		Emit(out, OpCapability, u32(CapShaderNonUniform));
@@ -2174,6 +2176,8 @@ bool DxbcToSpirv(const void *dxbcData, size_t size, const ShaderBindings &bindin
 		Push(out, c->interfaceIds[i]);
 	if (!c->vertex)
 		Emit(out, OpExecutionMode, entry, 7);  // OriginUpperLeft
+	if (bindings.exactFloats)
+		Emit(out, OpExecutionMode, entry, 4461, 32);  // SignedZeroInfNanPreserve, 32 bits
 	for (u32 section = 0; section < 2; ++section)
 		for (u32 i = 0; i < sections[section]->count; ++i)
 			Push(out, sections[section]->data[i]);

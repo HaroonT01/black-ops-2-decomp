@@ -480,6 +480,16 @@ bool CreateImage(Resources *resources, const ImageDesc *desc, Image *image)
 		info.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
 	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 	info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	VkImageCompressionControlEXT uncompressed = {};
+	uncompressed.sType = VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT;
+	uncompressed.flags = VK_IMAGE_COMPRESSION_DISABLED_EXT;
+	if (device->host.test & TEST_UNCOMPRESSED && desc->usage & (IMAGE_COLOR_TARGET | IMAGE_DEPTH_TARGET))
+	{
+		if (device->compressionControl)
+			info.pNext = &uncompressed;
+		else if (!image->info.depth && Supports(device, image->format, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) && info.samples == VK_SAMPLE_COUNT_1_BIT)
+			info.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+	}
 	image->desc.width = info.extent.width;
 	image->desc.height = info.extent.height;
 	image->desc.depth = info.extent.depth;

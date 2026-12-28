@@ -64,6 +64,10 @@ or a buffer. Measured on mp_la from a spawn: 1,782 draws are 365 recorded comman
 `r_vkAllResources 0` goes back to binding everything (and draws models one at a time). A graphics card without descriptor
 indexing keeps P0226's way. Not measured on a graphics card yet.
 
+`r_vkTest` finds what a graphics card draws wrong in Vulkan (P0233). Add the numbers up: 1 leaves the picture's targets
+uncompressed (chosen when the game starts), 2 waits for the graphics card after every submission, 4 puts a full barrier
+before every pass, 8 clears targets with a draw instead of when the pass begins. 0, the default, is off.
+
 **P0228, Vulkan on Intel, and a renderer that stops** (`enhanced/gfx_vk/vk_context.cpp`, `vk_draw.cpp`, `vk_device.cpp`,
 `rb_backend.cpp`, `enhanced/qcommon/renderer_choice.cpp`). On an Intel Arc laptop (Windows driver 101.9261) the device was
 lost in the first frames. That driver has been seen to lose what is sent as pushed descriptors, which every draw and the
