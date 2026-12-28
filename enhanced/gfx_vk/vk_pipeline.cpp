@@ -568,8 +568,10 @@ bool CompileEngineShader(ShaderStore *store, const void *dxbc, size_t size, Shad
 {
 	const Host &host = store->device->host;
 	store->arena.used = 0;
+	ShaderBindings bindings = PipelineShaderBindings();
+	bindings.exactFloats = store->device->exactFloats;
 	ShaderResult result;
-	if (!DxbcToSpirv(dxbc, size, PipelineShaderBindings(), store->arena, result))
+	if (!DxbcToSpirv(dxbc, size, bindings, store->arena, result))
 	{
 		if (host.message != nullptr)
 			host.message(result.error != nullptr ? result.error : "a shader could not be compiled");
@@ -591,7 +593,7 @@ bool CompileEngineShader(ShaderStore *store, const void *dxbc, size_t size, Shad
 	{
 		store->arena.used = 0;
 		ShaderResult variant;
-		if (DxbcToSpirv(dxbc, size, PipelineShaderBindings(), store->arena, variant, kind))
+		if (DxbcToSpirv(dxbc, size, bindings, store->arena, variant, kind))
 		{
 			VkShaderModule module;
 			if (CreateShaderModule(store->device, variant.words, variant.wordCount, &module))

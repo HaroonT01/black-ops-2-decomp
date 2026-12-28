@@ -2,7 +2,7 @@
 
 The window procedure in the enhanced build against the original, with tests/differential/test_win_wndproc.py's models:
 - every input of that test but the session lock's (P0041 changes that; each message, with a swap chain whenever WM_ACTIVATE needs one): the same result, the
-  same calls and the same writes;
+  same calls and the same writes (and WM_CLOSE noted for the watcher that ends a stuck game, P0231);
 - WM_ACTIVATE losing focus in exclusive fullscreen (r_fullscreen 1, WA_INACTIVE, minimized or not) with no swap chain:
   where the original faults, the enhanced build does what it does with one, less IDXGISwapChain::SetFullscreenState:
   the window style, the minimize, the key states, the app made inactive.
@@ -33,7 +33,12 @@ def check_same_as_original(ctx):
         want, got = run(ctx, original, args, p), run(ctx, enhanced, args, p)
         assert got[0] == want[0], (args, got[0], want[0])
         assert canon(ctx, got[3]) == canon(ctx, want[3]), (args, got[3], want[3])
-        assert ctx.canon.writes(got[2]) == ctx.canon.writes(want[2]), args
+        wrote, expected = ctx.canon.writes(got[2]), ctx.canon.writes(want[2])
+        if args[1] == wp.WM["CLOSE"]:  # P0231 notes that the window was closed, and nothing else
+            noted = {k: v for k, v in wrote.items() if k not in expected}
+            assert sorted(noted.values())[-1] == b"\1" and b"".join(noted.values()).strip(b"\0") == b"\1" and len(noted) <= 8, noted
+            wrote = {k: v for k, v in wrote.items() if k not in noted}
+        assert wrote == expected, args
 
 
 def activation(minimized):

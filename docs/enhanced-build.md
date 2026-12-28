@@ -75,6 +75,10 @@ first look at something new, waited for the driver to compile shaders. What was 
 (`t6_enhanced_d3d12.pipelines`), and from the second time a map is played it is made during the loading screen, on a thread
 of its own. Not measured on a graphics card yet.
 
+`r_vkTest` finds what a graphics card draws wrong in Vulkan (P0233). Add the numbers up: 1 leaves the picture's targets
+uncompressed (chosen when the game starts), 2 waits for the graphics card after every submission, 4 puts a full barrier
+before every pass (its parts alone: 16 colour targets, 32 depth targets, 64 into targets and copies, 128 buffers), 8 clears targets with a draw instead of when the pass begins. 0, the default, is off.
+
 **P0228, Vulkan on Intel, and a renderer that stops** (`enhanced/gfx_vk/vk_context.cpp`, `vk_draw.cpp`, `vk_device.cpp`,
 `rb_backend.cpp`, `enhanced/qcommon/renderer_choice.cpp`). On an Intel Arc laptop (Windows driver 101.9261) the device was
 lost in the first frames. That driver has been seen to lose what is sent as pushed descriptors, which every draw and the

@@ -15,7 +15,7 @@
 
 extern const dvar_t *r_gpuSkinning;
 #ifndef T6_D3D12
-extern const dvar_t *r_vkAllResources;
+extern const dvar_t *r_vkAllResources, *r_vkTest;
 #endif
 extern const dvar_t *store_imageCreateDvar;
 #ifdef T6_D3D12
@@ -281,6 +281,8 @@ void R_VkSkinFrameStart()
 	gfx::Renderer *const renderer = gfx::g_renderer;
 #ifndef T6_D3D12
 	// (read once by each draw, which then takes one way or the other: the renderer may be drawing)
+	if (renderer != nullptr && r_vkTest)
+		renderer->device.test = static_cast<uint32_t>(Dvar_GetInt(r_vkTest));
 	if (renderer != nullptr && r_vkAllResources)
 		renderer->device.useRecords = renderer->device.allResources && Dvar_GetBool(r_vkAllResources);
 #endif
