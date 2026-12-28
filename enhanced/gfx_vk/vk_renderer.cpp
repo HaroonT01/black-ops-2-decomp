@@ -48,6 +48,7 @@ bool CreateRenderer(Renderer *renderer, const RendererDesc *desc)
 	InitBufferStore(&renderer->buffers, &renderer->resources);
 	if (!CreateQueryStore(&renderer->queries, &renderer->device))
 		return Fail(renderer, API_NAME ": the query pool could not be created");
+	CreateSkinner(&renderer->skinner, &renderer->resources);  // without it the CPU bends the models
 	CreateGpuTimer(&renderer->timer, &renderer->device);
 	if (!CreateContext(&renderer->immediate, &renderer->device, &renderer->resources, CONTEXT_IMMEDIATE, 0))
 		return Fail(renderer, API_NAME ": the render thread's command context could not be created");
@@ -73,6 +74,7 @@ void DestroyRenderer(Renderer *renderer)
 	for (uint32_t i = 0; i < renderer->deferredCount; ++i)
 		DestroyContext(&renderer->deferred[i]);
 	DestroyContext(&renderer->immediate);
+	DestroySkinner(&renderer->skinner);
 	DestroyGpuTimer(&renderer->timer);
 	DestroyQueryStore(&renderer->queries);
 	DestroyBufferStore(&renderer->buffers);

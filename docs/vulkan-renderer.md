@@ -642,7 +642,7 @@ often draws require table lookups. `dynamic`, `vertex` and `index` count emitted
 render time and main-thread waits to determine whether lower command counts improve frame time.
 
 `gpu` (P0222, in Direct3D 12 as well) is the graphics card's time for a frame, average and maximum, then its parts:
-shadow maps, the depth prepass, the opaque scene, its resolves and ambient occlusion, transparent surfaces and effects,
+animated models, shadow maps, the depth prepass, the opaque scene, its resolves and ambient occlusion, transparent surfaces and effects,
 the post effects, the HUD and menus, and whatever comes before the scene, each as `milliseconds in draws`. They are read from the GPU's own clock when the
 frame's slot is used again, so nothing waits for them (`vk_timing.h`). A mark waits for the work before it, so a part's
 time is what it adds to the frame, and work that would have overlapped the next part is counted apart. When `gpu` is

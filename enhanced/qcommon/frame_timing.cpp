@@ -72,7 +72,7 @@ void FrameTiming_SubmitDrawStats(const gfx::DrawStats &stats)
 
 #ifdef T6_EXPLICIT
 // P0222: the frames' microseconds on the graphics card (the render thread adds, the log line takes)
-static const char *const s_gpuPartNames[gfx::GPU_PARTS] = {"other", "shadows", "depth", "opaque", "occlusion", "transparent", "post", "hud"};
+static const char *const s_gpuPartNames[gfx::GPU_PARTS] = {"other", "models", "shadows", "depth", "opaque", "occlusion", "transparent", "post", "hud"};
 static unsigned s_gpuParts[gfx::GPU_PARTS], s_gpuDraws[gfx::GPU_PARTS], s_gpuWhole, s_gpuMost, s_gpuFrames;
 
 void FrameTiming_GpuTimes(const float *parts, const unsigned *draws, float whole)

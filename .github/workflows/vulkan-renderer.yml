@@ -134,7 +134,7 @@ jobs:
       - name: Device layer on lavapipe, and again under the validation layers
         run: python tests/vulkan/test_device.py --require-validation
       - name: The late latch's compute shader is the one compiled in
-        run: python tools/shaders/compile_camera_latch.py --check
+        run: python tools/shaders/compile_camera_latch.py --check && python tools/shaders/compile_model_skin.py --check
       - name: The late latch's arithmetic and the frame pacer (tests/vulkan/camera_latch_runner.cpp)
         run: clang++ -std=c++20 -O2 -Wall -Wextra -Werror -Ienhanced/include tests/vulkan/camera_latch_runner.cpp -o /tmp/camera_latch_runner && /tmp/camera_latch_runner
       - name: Display mode lists on the host (tests/vulkan/test_display_modes.py)

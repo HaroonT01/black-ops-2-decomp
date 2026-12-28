@@ -63,6 +63,9 @@ void DestroyBufferStore(BufferStore *store);
 // A buffer of `size` bytes, static (filled from `initial`, which must then not be null) or dynamic (empty).
 EngineBuffer *CreateEngineBuffer(BufferStore *store, uint32_t size, EngineBufferUse use, bool dynamic, const void *initial);
 
+// A static vertex buffer the GPU itself fills (vk_skin.h): its contents are undefined until then.
+EngineBuffer *CreateGpuVertexBuffer(BufferStore *store, uint32_t size);
+
 // Map: the start of the copy to write in `frame` (the engine adds its own offset). A discard moves to the next copy;
 // null when that copy may still be in use, or for a static buffer.
 void *MapEngineBuffer(BufferStore *store, EngineBuffer *buffer, bool discard, uint32_t frame);

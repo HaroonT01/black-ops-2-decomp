@@ -53,7 +53,7 @@ struct CommandContext
 	Resources *resources;
 	ContextKind kind;
 	VkDeviceSize ringSize;       // the first ring buffer's size
-	VkDeviceSize alignment;      // minUniformBufferOffsetAlignment
+	VkDeviceSize alignment;      // of what is taken from a ring: a uniform or a storage buffer's
 	VkCommandPool pools[FRAME_SLOTS];
 	VkCommandBuffer commands[FRAME_SLOTS];
 	ConstantRing rings[FRAME_SLOTS];

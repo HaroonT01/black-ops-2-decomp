@@ -13,6 +13,7 @@ namespace gfx {
 enum GpuPart : uint8_t
 {
 	GPU_PART_OTHER,        // uploads, movies, 3D menu parts, and whatever else comes before the scene
+	GPU_PART_MODELS,       // animated models bent (vk_skin.h)
 	GPU_PART_SHADOWS,      // sun and spot shadow maps
 	GPU_PART_DEPTH,        // the scene's clear, the weapon's hole and the depth prepass
 	GPU_PART_OPAQUE,       // the world, static models and entities
