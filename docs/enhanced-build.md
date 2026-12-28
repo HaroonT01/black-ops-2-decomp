@@ -42,6 +42,30 @@ outside a game at most every 16 ms in the menus (62.5 fps) and every 33 ms while
 on the performance counter like the gameplay cap: `com_menuMaxFps` and `com_loadingMaxFps`, both 240 by default (the
 original's 62.5 and 30), 0 to 1000; 0 is no cap of its own (`com_maxfps` only). In a game nothing changes.
 
+**P0224, models keep their detail (B1359)** (`enhanced/gfx_d3d/r_model_lod.cpp`, every renderer). The original swaps a
+model for a simpler version, and stops drawing a prop, at a distance that follows the field of view but not the screen: the
+distances are for 720 lines, and the wider view of `cg_fovScale` brings them closer. Now a model changes when it is as small
+in pixels as it was then, and `r_lodDistance` (2 by default, 0.5 to 8, kept in `t6_enhanced.cfg`) moves that further out.
+
+**P0226, shared geometry and draw lists** (`enhanced/gfx_vk/vk_buffer.cpp`, `vk_draw.cpp`, `enhanced/gfx_d3d/r_bsp.cpp`; Vulkan
+and Direct3D 12). The original gives every model surface buffers of its own and binds them before each draw. Now a zone's
+vertices and indices share 32 MB pages, a draw says where in them its geometry is (first index, base vertex), and the map's
+vertices are placed so one binding reaches all of them. In Vulkan a model's position is a record in one storage buffer that
+the shader indexes, moving objects' included, so draws with the same pipeline, textures and material values have nothing
+between them and are recorded as one indirect draw. Measured from a spawn on mp_la: the shadow and depth passes went from
+1,025 draws to 72 recorded, the whole frame from 2,135 to 865, and index buffer bindings from about 900 to 15.
+`r_vkModelInstancing 0` draws static models one at a time. Not measured on a graphics card yet. What still splits the
+colour passes is the textures bound between draws.
+
+**P0225, sharp textures (B1360, B1361)** (`enhanced/include/enhanced/gfx_vk/state_tables.h`, `enhanced/gfx_d3d/r_picmip.cpp`,
+every renderer). The original samples a texture twice along its slant at the default filtering setting and four times at
+most, so a floor or wall seen at an angle is blurred a few steps away and sharpens as you walk up to it. Medium and High are
+both 16 now (a player's saved settings have Medium, the original's default, in them); Low is the original's. Automatic
+texture quality no longer asks DirectDraw 7 how much memory the graphics card has: it is full size.
+
+The PC game doesn't stream textures during play. Every image is read from its `.ipak` once, at the end of loading a level
+(`R_DelayLoadImage`, which the zone loader calls for each), and stays until the level is left.
+
 **P0192, the field of view scale stays** (`enhanced/cgame_mp/cg_dual_play.cpp`). The original put `cg_fovScale` back to 1,
 and the grenade icons' sizes to their defaults, every time the client game started (B0409), so the scale set in the menu
 was lost and the enhanced default (P0018) never seen. Now only the two-players-on-one-screen picture changes them, while
@@ -671,7 +695,8 @@ before it reads input, so it doesn't wait in the GPU's queue (`r_lowLatency`, do
 - **`com_frameTiming 1`** measures where each frame's time goes and writes it once a second to
   `t6_frame_timing.log` next to `t6_enhanced.dll` (the Store build has no console output): frames per second, and the
   average and maximum in milliseconds of the main thread's own work, its waits (for the render thread, the display
-  and the worker jobs), and the render thread's frame (upload, back end, present) and idle time. `com_frameTiming 0`
+  and the worker jobs), and the render thread's frame (upload, back end, present) and idle time. With Vulkan and Direct3D 12
+  also the graphics card's time, part by part (P0222, [vulkan-renderer.md](vulkan-renderer.md)). `com_frameTiming 0`
   stops it. The setting is temporary. The log includes CPU frame interval percentiles and the most recent observed
   transition from loading to active play. That transition includes time spent waiting for the server.
 

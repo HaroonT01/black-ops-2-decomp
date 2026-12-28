@@ -16,6 +16,14 @@ extern const dvar_t *r_vkModelInstancing;
 
 namespace {
 
+// The shortest run drawn as a batch. In Vulkan a single model is one too (P0226): its record is in the same storage buffer as
+// the next one's, so the two draws need nothing bound between them.
+#ifdef T6_VULKAN
+constexpr unsigned MINIMUM_RUN = 1;
+#else
+constexpr unsigned MINIMUM_RUN = 2;
+#endif
+
 static_assert(sizeof(float) * gfx::MODEL_ROWS * 4 == gfx::MODEL_BYTES, "Model cb3 layout");
 
 void SetModel(unsigned char *dst, const GfxStaticModelDrawInst &inst, const float *ref, bool lit)
@@ -39,7 +47,7 @@ bool TryBatch(GfxCmdBufPrimState &prim, gfx::PassState *pass, const GfxStaticMod
               const unsigned short *indices, unsigned count, const float *ref, bool lit, unsigned indexCount)
 {
 	gfx::Constants allocation;
-	if (!gfx::AllocateConstants(pass->context, count * gfx::MODEL_RECORD, &allocation))
+	if (!gfx::AllocateModels(pass->context, count, &allocation))
 		return false;
 	for (unsigned slot = 0; slot < 3; ++slot)
 	{
@@ -83,7 +91,7 @@ void DrawModels(const StoreStaticModelDrawSurf *list, const StoreCmdBufContext *
 	const float *ref = list->cullDist != 0.0f ? list->lightingOrigin : zero;
 	const auto *models = store_world->dpvs.smodelDrawInsts;
 	gfx::PassState *pass = nullptr;
-	if (list->instCount > 1 && r_vkModelInstancing && Dvar_GetBool(r_vkModelInstancing))
+	if (list->instCount >= MINIMUM_RUN && r_vkModelInstancing && Dvar_GetBool(r_vkModelInstancing))
 		pass = Vk_Pass(prim.device);
 	bool batch = gfx::CanInstanceModels(pass, lit);
 	for (unsigned i = 0; i < list->instCount;)
@@ -111,7 +119,7 @@ void DrawModels(const StoreStaticModelDrawSurf *list, const StoreCmdBufContext *
 		if (batch)
 		{
 			const unsigned count = gfx::ModelRun(models, indices, list->instCount - i, probeState != nullptr, lod);
-			if (count >= 2)
+			if (count >= MINIMUM_RUN)
 			{
 				if (TryBatch(prim, pass, models, indices, count, ref, lit, static_cast<unsigned>(args.triCount) * 3))
 				{

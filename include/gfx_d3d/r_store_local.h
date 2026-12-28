@@ -898,7 +898,7 @@ void RB_BeginFrame(const void *data);
 void RB_Draw3D();
 void RB_SwapBuffers();
 void R_CheckAndApplyVidRestart();
-bool Image_ReleaseStreamedResources(GfxImage *image);
+bool Image_LoadStreamed(GfxImage *image);
 void R_ConvertModelLightingSample(const GfxDecodedLightGridColors *colors,unsigned char *out);
 
 static inline void Store_GetUnpackedColor(const dvar_t *dvar,float *outColor)

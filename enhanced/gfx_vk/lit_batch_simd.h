@@ -48,7 +48,6 @@ __attribute__((target("avx2"))) inline void WriteModelBatch(unsigned char *out, 
 {
 	static_assert(gfx::MODEL_BYTES == 192, "cb3 layout");
 	constexpr unsigned changed = lit ? 128 : 64;
-	// TryBatch only accepts runs of two or more.
 	for (unsigned i = 0; i + 1 < count; ++i)
 	{
 		auto *dst = out + i * gfx::MODEL_RECORD;

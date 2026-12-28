@@ -10,10 +10,10 @@ function	name	source	status	sites	unclassified	methods
 1405BE240	R_ShutdownCmdBufState	gfx_d3d/r_state_utils.cpp	matches	2	0	DeviceContext::IASetIndexBuffer DeviceContext::PSSetShaderResources
 1405BE310			located	1	0	DeviceContext::End
 1405BE380			located	2	0	DeviceContext::ExecuteCommandList IUnknown::Release
-1405BE9F0	RB_SonarRenderToTexture	gfx_d3d/rb_draw3d.cpp	located	4	0	DeviceContext::ClearDepthStencilView DeviceContext::ClearRenderTargetView DeviceContext::ExecuteCommandList IUnknown::Release
+1405BE9F0	RB_SonarRenderToTexture	gfx_d3d/rb_draw3d.cpp	matches	4	0	DeviceContext::ClearDepthStencilView DeviceContext::ClearRenderTargetView DeviceContext::ExecuteCommandList IUnknown::Release
 1405BEC40	RB_DrawLitCommandBuffer	gfx_d3d/rb_draw3d.cpp	matches	2	0	DeviceContext::ExecuteCommandList IUnknown::Release
 1405BEF20	RB_StandardDrawCommands	gfx_d3d/rb_draw3d.cpp	located	4	0	DeviceContext::ExecuteCommandListx2 IUnknown::Releasex2
-1405BFF00	R_SetAndClearSceneTarget	gfx_d3d/rb_draw3d.cpp	located	2	0	DeviceContext::ClearDepthStencilView DeviceContext::ClearRenderTargetView
+1405BFF00	R_SetAndClearSceneTarget	gfx_d3d/rb_draw3d.cpp	matches	2	0	DeviceContext::ClearDepthStencilView DeviceContext::ClearRenderTargetView
 1405C0150	RB_CompositeSceneGroup	gfx_d3d/rb_draw3d.cpp	matches	1	0	DeviceContext::ClearRenderTargetView
 1405C0620	Load_CreateStateBits	gfx_d3d/r_material.cpp	matches	1	0	Device::CreateRasterizerState
 1405C07E0	Load_CreateMaterialPixelShader	gfx_d3d/r_material.cpp	matches	1	0	Device::CreatePixelShader
@@ -22,8 +22,8 @@ function	name	source	status	sites	unclassified	methods
 1405C0B70	Material_ReleaseTechniqueSetResources	gfx_d3d/r_material.cpp	matches	3	0	IUnknown::Releasex3
 1405C0CB0	Material_WarmAllShaders	gfx_d3d/r_material.cpp	matches	3	0	DeviceContext::DrawIndexed DeviceContext::PSSetShaderx2
 1405C2CA0	R_InitDynamicMesh	gfx_d3d/r_buffers.cpp	matches	1	0	Device::CreateBuffer
-1405C3090	R_FreeRenderBuffers	gfx_d3d/r_rendercmds.cpp	located	4	0	IUnknown::Releasex4
-1405C4EF0			located	4	0	IUnknown::Releasex4
+1405C3090	R_FreeRenderBuffers	gfx_d3d/r_rendercmds.cpp	matches	4	0	IUnknown::Releasex4
+1405C4EF0	R_UpdateFrontEndDvarOptions	gfx_d3d/r_rendercmds.cpp	located	4	0	IUnknown::Releasex4
 1405C6350	R_CreateForInitOrReset	gfx_d3d/r_init.cpp	located	5	0	Device::CreateBuffer Device::CreateQueryx3 Device::CreateTexture3D
 1405C67B0	R_ReleaseDxResources	gfx_d3d/r_init.cpp	matches	9	0	IUnknown::Releasex5 Query::Releasex2 SwapChain::Release Texture2D::Release
 1405C6AB0	R_GetMonitorDimensions	gfx_d3d/r_init.cpp	matches	7	3	IUnknown::QueryInterface IUnknown::Releasex3
@@ -57,7 +57,8 @@ function	name	source	status	sites	unclassified	methods
 1405DE8C0	Image_Create2DTexture_PC	gfx_d3d/r_image.cpp	matches	3	0	Device::CreateShaderResourceView Device::CreateTexture2D IUnknown::Release
 1405DEA80	Image_Create3DTexture_PC	gfx_d3d/r_image.cpp	matches	3	0	Device::CreateShaderResourceView Device::CreateTexture3D IUnknown::Release
 1405DEB90	Image_CreateCubeTexture_PC	gfx_d3d/r_image.cpp	matches	3	0	Device::CreateShaderResourceView Device::CreateTexture2D IUnknown::Release
-1405DEC90	Image_ReleaseStreamed	gfx_d3d/r_image.cpp	matches	1	0	IUnknown::AddRef
+1405DEC90	R_DelayLoadImage	gfx_d3d/r_image.cpp	matches	1	0	IUnknown::AddRef
+1405DF1E0	Store_SetPicmip	gfx_d3d/r_image.cpp	located	2	1	IUnknown::Release
 1405DF500	R_LockVertexBuffer	gfx_d3d/r_buffers.cpp	located	1	1	
 1405DF580	Load_IndexBuffer	gfx_d3d/r_buffers.cpp	matches	1	0	Device::CreateBuffer
 1405DF630	Load_VertexBuffer	gfx_d3d/r_buffers.cpp	matches	1	0	Device::CreateBuffer

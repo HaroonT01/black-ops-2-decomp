@@ -560,12 +560,13 @@ struct OcclusionPool
 
 namespace {
 OcclusionPool s_occlusion;  // the renderer has one (vk_query.h)
-}
 
-bool CreateOcclusionPool(Device *device, uint32_t count, OcclusionPool **pool)
+// A heap of `count` queries and the memory their 64-bit results are copied into. False with nothing made.
+template <class Pool>
+bool MakeQueries(ID3D12Device *device, D3D12_QUERY_HEAP_TYPE type, uint32_t count, Pool *pool)
 {
 	D3D12_QUERY_HEAP_DESC desc = {};
-	desc.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION;
+	desc.Type = type;
 	desc.Count = count;
 	D3D12_HEAP_PROPERTIES heap = {};
 	heap.Type = D3D12_HEAP_TYPE_READBACK;
@@ -575,18 +576,26 @@ bool CreateOcclusionPool(Device *device, uint32_t count, OcclusionPool **pool)
 	buffer.Height = buffer.DepthOrArraySize = buffer.MipLevels = 1;
 	buffer.SampleDesc.Count = 1;
 	buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-	OcclusionPool &made = s_occlusion;
 	void *mapped = nullptr;
-	if (FAILED(device->handle->CreateQueryHeap(&desc, __uuidof(ID3D12QueryHeap), reinterpret_cast<void **>(&made.heap))) ||
-	    FAILED(device->handle->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-	        __uuidof(ID3D12Resource), reinterpret_cast<void **>(&made.results))) ||
-	    FAILED(made.results->Map(0, nullptr, &mapped)))
+	if (FAILED(device->CreateQueryHeap(&desc, __uuidof(ID3D12QueryHeap), reinterpret_cast<void **>(&pool->heap))) ||
+	    FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+	        __uuidof(ID3D12Resource), reinterpret_cast<void **>(&pool->results))) ||
+	    FAILED(pool->results->Map(0, nullptr, &mapped)))
 	{
-		DestroyOcclusionPool(device, &made);
+		Release(pool->results);
+		Release(pool->heap);
 		return false;
 	}
-	made.mapped = static_cast<const uint64_t *>(mapped);
-	*pool = &made;
+	pool->mapped = static_cast<const uint64_t *>(mapped);
+	return true;
+}
+}  // namespace
+
+bool CreateOcclusionPool(Device *device, uint32_t count, OcclusionPool **pool)
+{
+	if (!MakeQueries(device->handle, D3D12_QUERY_HEAP_TYPE_OCCLUSION, count, &s_occlusion))
+		return false;
+	*pool = &s_occlusion;
 	return true;
 }
 
@@ -613,6 +622,43 @@ void EndOcclusion(Device *, Commands commands, OcclusionPool *pool, uint32_t slo
 bool ReadOcclusion(const Device *, OcclusionPool *pool, uint32_t slot, uint64_t *samples)
 {
 	*samples = pool->mapped[slot];  // the caller has seen the frame finish
+	return true;
+}
+
+bool CreateTimestampPool(Device *device, uint32_t count, TimestampPool *pool, double *millisecondsPerTick)
+{
+	UINT64 frequency = 0;
+	if (FAILED(device->queue->GetTimestampFrequency(&frequency)) || frequency == 0)
+		return false;
+	*millisecondsPerTick = 1000.0 / static_cast<double>(frequency);
+	return MakeQueries(device->handle, D3D12_QUERY_HEAP_TYPE_TIMESTAMP, count, pool);
+}
+
+void DestroyTimestampPool(Device *, TimestampPool *pool)
+{
+	Release(pool->results);
+	Release(pool->heap);
+	*pool = {};
+}
+
+void ResetTimestamps(Device *, TimestampPool *, uint32_t, uint32_t)
+{
+}
+
+void WriteTimestamp(Device *, Commands commands, TimestampPool *pool, uint32_t index)
+{
+	commands->EndQuery(pool->heap, D3D12_QUERY_TYPE_TIMESTAMP, index);
+}
+
+void FinishTimestamps(Commands commands, TimestampPool *pool, uint32_t first, uint32_t count)
+{
+	commands->ResolveQueryData(pool->heap, D3D12_QUERY_TYPE_TIMESTAMP, first, count, pool->results, static_cast<uint64_t>(first) * 8);
+}
+
+bool ReadTimestamps(const Device *, const TimestampPool *pool, uint32_t first, uint32_t count, uint64_t *ticks)
+{
+	for (uint32_t i = 0; i < count; ++i)
+		ticks[i] = pool->mapped[first + i];
 	return true;
 }
 

@@ -12,7 +12,8 @@ void R_SetStreamsForBspSurface(GfxCmdBufPrimState *state,const srfTriangles_t *t
     const int declType=state->vertDeclType;
     const unsigned stride1=s_vertexDataStride1[declType];
     const unsigned stride0=s_vertexDataStride0[declType];
-    const unsigned offset0=static_cast<unsigned>(tris->vertexDataOffset0);
+    const unsigned offset0=gfx::WorldVertexOffset(reinterpret_cast<const gfx::EngineBuffer *>(g_worldDraw->vd0.vb),
+                                                  static_cast<unsigned>(tris->vertexDataOffset0));
     if(stride1==0) {
         R_SetStreamSource(state,g_worldDraw->vd0.vb,offset0,stride0);
         return;

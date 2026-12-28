@@ -38,7 +38,7 @@ enum : u32
 	OpExtInstImport = 11, OpExtInst = 12, OpMemoryModel = 14, OpEntryPoint = 15, OpExecutionMode = 16,
 	OpCapability = 17, OpTypeVoid = 19, OpTypeBool = 20, OpTypeInt = 21, OpTypeFloat = 22, OpTypeVector = 23,
 	OpTypeImage = 25, OpTypeSampler = 26, OpTypeSampledImage = 27, OpTypeArray = 28, OpTypeStruct = 30,
-	OpTypePointer = 32, OpTypeFunction = 33, OpConstant = 43, OpConstantComposite = 44, OpFunction = 54,
+	OpTypeRuntimeArray = 29, OpTypePointer = 32, OpTypeFunction = 33, OpConstant = 43, OpConstantComposite = 44, OpFunction = 54,
 	OpFunctionEnd = 56, OpVariable = 59, OpLoad = 61, OpStore = 62, OpAccessChain = 65, OpDecorate = 71,
 	OpMemberDecorate = 72, OpVectorShuffle = 79, OpCompositeConstruct = 80, OpCompositeExtract = 81,
 	OpCompositeInsert = 82, OpSampledImage = 86, OpImageSampleImplicitLod = 87, OpImageSampleExplicitLod = 88,
@@ -61,10 +61,10 @@ enum : u32
 enum : u32
 {
 	DecBlock = 2, DecArrayStride = 6, DecBuiltIn = 11, DecNoPerspective = 13, DecFlat = 14, DecCentroid = 16,
-	DecSample = 17, DecInvariant = 18, DecLocation = 30, DecBinding = 33, DecDescriptorSet = 34, DecOffset = 35,
+	DecSample = 17, DecInvariant = 18, DecNonWritable = 24, DecLocation = 30, DecBinding = 33, DecDescriptorSet = 34, DecOffset = 35,
 	DecNoContraction = 42,
 };
-enum : u32 { ScUniformConstant = 0, ScInput = 1, ScUniform = 2, ScOutput = 3, ScPrivate = 6, ScFunction = 7 };
+enum : u32 { ScUniformConstant = 0, ScInput = 1, ScUniform = 2, ScOutput = 3, ScPrivate = 6, ScFunction = 7, ScStorageBuffer = 12 };
 enum : u32 { BuiltInPosition = 0, BuiltInFragCoord = 15, BuiltInVertexIndex = 42, BuiltInInstanceIndex = 43 };
 enum : u32 { ImgBias = 1, ImgLod = 2, ImgGrad = 4, ImgConstOffset = 8, ImgSample = 0x40 };
 
@@ -674,7 +674,7 @@ struct Compiler
 				const auto &row = o.index[1];
 				iface.modelRowMask |= row.relative >= 0 || row.immediate >= 32 ? ~0u : 1u << row.immediate;
 			}
-			if (!Element(in, o, 1, cbVar[reg], iface.constantBufferVec4s[reg], ScUniform, T_FLOAT, true, out))
+			if (!Element(in, o, 1, cbVar[reg], iface.constantBufferVec4s[reg], instanceModels && reg == 3 ? ScStorageBuffer : ScUniform, T_FLOAT, true, out))
 				return false;
 			if (vertex && bindings.cameraBinding != NO_CAMERA_BINDING && o.index[1].relative < 0)
 			{
@@ -1090,14 +1090,20 @@ struct Compiler
 			instanceBase = NewId();
 			Emit(body, OpIMul, Scalar(T_UINT), instanceBase, index, Constant(T_UINT, MODEL_ROWS));
 		}
-		Emit(globals, OpTypeArray, array, Type(T_FLOAT, 4), Constant(T_UINT, instanceModels && reg == 3 ? MODEL_BATCH * MODEL_ROWS : vec4s));
+		const bool records = instanceModels && reg == 3;
+		if (records)
+			Emit(globals, OpTypeRuntimeArray, array, Type(T_FLOAT, 4));
+		else
+			Emit(globals, OpTypeArray, array, Type(T_FLOAT, 4), Constant(T_UINT, vec4s));
 		Emit(decorations, OpDecorate, array, DecArrayStride, 16);
 		Emit(globals, OpTypeStruct, block, array);
 		Emit(decorations, OpDecorate, block, DecBlock);
 		Emit(decorations, OpMemberDecorate, block, 0, DecOffset, 0);
-		cbVar[reg] = Global(ScUniform, block);
+		if (records)
+			Emit(decorations, OpMemberDecorate, block, 0, DecNonWritable);
+		cbVar[reg] = Global(records ? ScStorageBuffer : ScUniform, block);
 		Emit(decorations, OpDecorate, cbVar[reg], DecDescriptorSet, bindings.constantSet);
-		Emit(decorations, OpDecorate, cbVar[reg], DecBinding, bindings.constantBinding + reg);
+		Emit(decorations, OpDecorate, cbVar[reg], DecBinding, records ? bindings.modelBinding : bindings.constantBinding + reg);
 		iface.constantBufferVec4s[reg] = uint16_t(vec4s);
 		return true;
 	}

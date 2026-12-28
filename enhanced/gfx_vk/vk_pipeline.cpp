@@ -64,6 +64,7 @@ ShaderBindings PipelineShaderBindings()
 	bindings.samplerSet = 1;
 	bindings.samplerBinding = 0;
 	bindings.cameraBinding = PIPELINE_CAMERA_BINDING;
+	bindings.modelBinding = PIPELINE_MODEL_BINDING;
 	return bindings;
 }
 
@@ -73,7 +74,7 @@ bool CreatePipelineLayout(PipelineLayout *layout, Device *device, const SamplerT
 	layout->device = device;
 	layout->samplers = samplers;
 	layout->latch = latch;
-	VkDescriptorSetLayoutBinding pushed[PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES + 1] = {};
+	VkDescriptorSetLayoutBinding pushed[PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES + 2] = {};
 	for (uint32_t i = 0; i < PIPELINE_CONSTANT_BUFFERS; ++i)
 	{
 		pushed[i].binding = i;
@@ -94,10 +95,15 @@ bool CreatePipelineLayout(PipelineLayout *layout, Device *device, const SamplerT
 	camera.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 	camera.descriptorCount = 1;
 	camera.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+	VkDescriptorSetLayoutBinding &records = pushed[PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES + 1];
+	records.binding = PIPELINE_MODEL_BINDING;
+	records.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+	records.descriptorCount = 1;
+	records.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 	VkDescriptorSetLayoutCreateInfo info = {};
 	info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
 	info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
-	info.bindingCount = PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES + 1;
+	info.bindingCount = PIPELINE_CONSTANT_BUFFERS + PIPELINE_TEXTURES + 2;
 	info.pBindings = pushed;
 	VkDescriptorSetLayoutBinding sampled[PIPELINE_SAMPLERS] = {};
 	for (uint32_t i = 0; i < PIPELINE_SAMPLERS; ++i)

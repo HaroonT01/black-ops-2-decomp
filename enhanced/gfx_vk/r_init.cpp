@@ -17,6 +17,7 @@
 
 extern const dvar_t *r_shaderWarming;
 const dvar_t *r_vkModelInstancing;
+const dvar_t *r_gpuSkinning;
 extern const dvar_t *r_vsync;
 void R_SetDefaultModeDvar();
 void R_InitCmdBufState(GfxCmdBufState *state, const GfxBackEndData *data);
@@ -492,6 +493,7 @@ void R_VkLogLine(const char *text, const char *more)
 HRESULT R_CreateDeviceInternal(HWND hwnd, int, DXGI_SWAP_CHAIN_DESC *swapChainDesc, const GfxWindowParms *wndParms)
 {
 	swapChainDesc->OutputWindow = hwnd;
+	r_gpuSkinning = _Dvar_RegisterBool("r_gpuSkinning", true, 0, "Bend animated models on the graphics card (Vulkan and Direct3D 12)");
 	r_vkModelInstancing = _Dvar_RegisterBool("r_vkModelInstancing", true, 0, "Draw runs of the same static model as one batch (Vulkan and Direct3D 12)");
 	// registered as the Direct3D build does, but off by default: the Vulkan renderer compiles every pipeline at load,
 	// so there is nothing to warm (the Direct3D build turns it on for AMD's driver)

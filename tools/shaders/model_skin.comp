@@ -1,0 +1,70 @@
+#version 450
+// tools/shaders/model_skin.comp: an animated model's surface moved to its bones' places (P0223; docs/gpu-skinning.md), as
+// R_SkinXSurfaceRigid and R_SkinXSurfaceWeightSse do on the CPU, operation for operation. model_skin.hlsl is the same.
+// Compiled into enhanced/include/enhanced/gfx_vk/model_skin_spv.h by tools/shaders/compile_model_skin.py.
+layout(local_size_x = 64) in;
+
+// 11 words a vertex: its GfxPackedVertex (position, binormal sign, colour, texture coordinates, normal, tangent), four
+// bones a byte each, and the 16-bit weights of the second, third and fourth
+layout(std430, binding = 0) readonly buffer Models { uint models[]; };
+// 12 floats a bone: the three axes and the place, each a row of three
+layout(std430, binding = 1) readonly buffer Bones { float bones[]; };
+layout(std430, binding = 2) writeonly buffer Vertices { uint vertices[]; };
+layout(push_constant) uniform Job
+{
+	uint firstVertex;  // in models
+	uint firstBone;    // in bones
+	uint firstOut;     // in vertices
+	uint count;
+} job;
+
+vec3 Row(uint bone, uint row)
+{
+	const uint at = (job.firstBone + bone) * 12 + row * 3;
+	return vec3(bones[at], bones[at + 1], bones[at + 2]);
+}
+
+vec3 Blended(uvec4 bone, vec4 weight, uint row)
+{
+	precise vec3 sum = Row(bone.z, row) * weight.z + Row(bone.w, row) * weight.w;
+	sum = sum + Row(bone.y, row) * weight.y;
+	sum = sum + Row(bone.x, row) * weight.x;
+	return sum;
+}
+
+uint Turned(uint packed, vec3 x, vec3 y, vec3 z)
+{
+	const uvec3 MASK = uvec3(0x3FF, 0xFFC00, 0x3FF00000);
+	precise vec3 v = vec3(ivec3((uvec3(packed) & MASK) ^ uvec3(0x200, 0x80000, 0x20000000)));
+	v = (v + vec3(-512.0, -524288.0, -536870912.0)) * vec3(1.0 / 511.0, 1.0 / 523264.0, 1.0 / 535822336.0);
+	precise vec3 turned = x * v.x + y * v.y;
+	turned = turned + z * v.z;
+	turned = clamp(turned, vec3(-1.0), vec3(1.0)) * vec3(511.0, 523264.0, 535822336.0);
+	const uvec3 bits = uvec3(ivec3(roundEven(turned))) & MASK;
+	return bits.x | bits.y | bits.z;
+}
+
+void main()
+{
+	const uint i = gl_GlobalInvocationID.x;
+	if (i >= job.count)
+		return;
+	const uint from = (job.firstVertex + i) * 11, to = (job.firstOut + i) * 8;
+	const uvec4 bone = (uvec4(models[from + 8]) >> uvec4(0, 8, 16, 24)) & 0xFFu;
+	const uint pair = models[from + 9];
+	precise vec4 weight = vec4(0.0, float(pair & 0xFFFFu), float(pair >> 16), float(models[from + 10])) * (1.0 / 65536.0);
+	weight.x = ((1.0 - weight.w) - weight.z) - weight.y;
+	const vec3 x = Blended(bone, weight, 0), y = Blended(bone, weight, 1), z = Blended(bone, weight, 2), place = Blended(bone, weight, 3);
+	const vec3 position = vec3(uintBitsToFloat(models[from]), uintBitsToFloat(models[from + 1]), uintBitsToFloat(models[from + 2]));
+	precise vec3 xy = x * position.x + y * position.y;
+	precise vec3 zt = z * position.z + place;
+	precise vec3 moved = xy + zt;
+	vertices[to] = floatBitsToUint(moved.x);
+	vertices[to + 1] = floatBitsToUint(moved.y);
+	vertices[to + 2] = floatBitsToUint(moved.z);
+	vertices[to + 3] = models[from + 3];
+	vertices[to + 4] = models[from + 4];
+	vertices[to + 5] = models[from + 5];
+	vertices[to + 6] = Turned(models[from + 6], x, y, z);
+	vertices[to + 7] = Turned(models[from + 7], x, y, z);
+}

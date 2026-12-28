@@ -109,6 +109,49 @@ void FixNormalTransforms(GfxWorld *world)
     VirtualFree(copy,0,MEM_RELEASE);
 }
 
+#ifdef T6_EXPLICIT
+// The first stream with each group of vertices at a multiple of a vertex's size (gfx::WorldVertexOffset, P0226). The zone's
+// data and the surfaces' offsets into it stay as they are: impact marks read them.
+void AlignWorldVertices(GfxWorld *world)
+{
+    GfxWorldDraw &draw=world->draw;
+    const auto *loaded=reinterpret_cast<const gfx::EngineBuffer *>(draw.vd0.vb);
+    if(loaded==nullptr || loaded->vertexStep!=0 || draw.vd0.data==nullptr || draw.indices==nullptr || draw.vertexDataSize0==0)
+        return;
+    const unsigned step=s_vertexDataStride0[FIRST_WORLD_DECL];
+    const size_t size=static_cast<size_t>(draw.vertexDataSize0)+step;
+    unsigned char *copy=static_cast<unsigned char *>(VirtualAlloc(nullptr,size,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(copy==nullptr)
+        return;
+    const StoreBspSurfNode *surfaces=reinterpret_cast<const StoreBspSurfNode *>(world->dpvs.surfaces);  // GfxSurface
+    gfx::EngineBuffer placed={};
+    placed.vertexStep=step;
+    for(int i=0;i<world->surfaceCount;++i){
+        const srfTriangles_t &tris=surfaces[i].tris;
+        const unsigned indexCount=tris.triCount*3u;
+        if(tris.baseIndex<0 || tris.vertexDataOffset0<0
+            || static_cast<unsigned>(tris.baseIndex)+indexCount>static_cast<unsigned>(draw.indexCount))
+            continue;
+        const size_t from=static_cast<size_t>(tris.vertexDataOffset0);
+        const size_t to=gfx::WorldVertexOffset(&placed,static_cast<unsigned>(from));
+        const unsigned short *indices=draw.indices+tris.baseIndex;
+        for(unsigned k=0;k<indexCount;++k){
+            const size_t at=indices[k]*static_cast<size_t>(step);
+            if(from+at+step<=draw.vertexDataSize0)
+                memcpy(copy+to+at,draw.vd0.data+from+at,step);
+        }
+    }
+    ID3D11Buffer *aligned=nullptr;
+    Load_VertexBuffer(&aligned,copy,static_cast<int>(size));
+    if(aligned!=nullptr){
+        reinterpret_cast<gfx::EngineBuffer *>(aligned)->vertexStep=step;
+        ReleaseBuffer(draw.vd0.vb);
+        draw.vd0.vb=aligned;
+    }
+    VirtualFree(copy,0,MEM_RELEASE);
+}
+#endif
+
 }  // namespace
 
 // Everything the loader (or the conversion above) created for a world, for its remove handler (P0094, bugs.tsv B0186):
@@ -140,7 +183,11 @@ void R_SetWorldPtr_FastFile(const char *name)
         rgp.world->modelCount=static_cast<int>(addon->numSubModels);
     }
     rgp.needSortMaterials=true;
-    if(rgp.world!=previous)
+    if(rgp.world!=previous){
         FixNormalTransforms(rgp.world);
+#ifdef T6_EXPLICIT
+        AlignWorldVertices(rgp.world);
+#endif
+    }
 }
 #endif

@@ -36,6 +36,7 @@ enum : uint32_t
 	PIPELINE_SAMPLERS = 16,
 	PIPELINE_TEXTURE_BINDING = PIPELINE_CONSTANT_BUFFERS,  // t0 is binding 4 of set 0
 	PIPELINE_CAMERA_BINDING = PIPELINE_TEXTURE_BINDING + PIPELINE_TEXTURES,  // the camera block of set 0
+	PIPELINE_MODEL_BINDING = PIPELINE_CAMERA_BINDING + 1,  // the model records of set 0 (a storage buffer)
 	SAMPLER_SET_CACHE = 4096,                              // sampler combinations kept (a power of two)
 };
 

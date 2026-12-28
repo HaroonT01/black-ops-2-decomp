@@ -151,7 +151,7 @@ void Record(PassState *state, Barriers *barriers)
 	dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
 	dependency.imageMemoryBarrierCount = barriers->count;
 	dependency.pImageMemoryBarriers = barriers->items;
-	context->device->vk.CmdPipelineBarrier2(context->commands[context->slot], &dependency);
+	context->device->vk.CmdPipelineBarrier2(CurrentCommands(context), &dependency);
 	barriers->count = 0;
 }
 
@@ -237,7 +237,7 @@ void BeginRendering(PassState *state, TargetView *const *colors, uint32_t colorC
 		width = height = 1;  // nothing bound: an empty pass
 	rendering.renderArea.extent.width = width;
 	rendering.renderArea.extent.height = height;
-	context->device->vk.CmdBeginRendering(context->commands[context->slot], &rendering);
+	context->device->vk.CmdBeginRendering(CurrentCommands(context), &rendering);
 	++state->passes;
 }
 
@@ -290,7 +290,7 @@ void EndPass(PassState *state)
 	state->clearDepthFlags = 0;
 	if (state->open)
 	{
-		state->context->device->vk.CmdEndRendering(state->context->commands[state->context->slot]);
+		state->context->device->vk.CmdEndRendering(CurrentCommands(state->context));
 		state->open = false;
 	}
 }
@@ -352,7 +352,7 @@ void ClearColor(PassState *state, TargetView *view, const float color[4])
 			rect.rect.extent.width = view->width;
 			rect.rect.extent.height = view->height;
 			rect.layerCount = 1;
-			state->context->device->vk.CmdClearAttachments(state->context->commands[state->context->slot], 1, &attachment, 1, &rect);
+			state->context->device->vk.CmdClearAttachments(CurrentCommands(state->context), 1, &attachment, 1, &rect);
 		}
 		else
 		{
@@ -366,7 +366,7 @@ void ClearColor(PassState *state, TargetView *view, const float color[4])
 	const bool clear = true;
 	VkClearDepthStencilValue unused = {};
 	BeginRendering(state, &view, 1, nullptr, &clear, &value, 0, unused);
-	state->context->device->vk.CmdEndRendering(state->context->commands[state->context->slot]);
+	state->context->device->vk.CmdEndRendering(CurrentCommands(state->context));
 }
 
 void ClearDepthStencil(PassState *state, TargetView *view, uint32_t flags, float depth, uint8_t stencil)
@@ -390,7 +390,7 @@ void ClearDepthStencil(PassState *state, TargetView *view, uint32_t flags, float
 			rect.rect.extent.width = view->width;
 			rect.rect.extent.height = view->height;
 			rect.layerCount = 1;
-			state->context->device->vk.CmdClearAttachments(state->context->commands[state->context->slot], 1, &attachment, 1, &rect);
+			state->context->device->vk.CmdClearAttachments(CurrentCommands(state->context), 1, &attachment, 1, &rect);
 		}
 		else
 		{
@@ -407,7 +407,7 @@ void ClearDepthStencil(PassState *state, TargetView *view, uint32_t flags, float
 	const bool noColor = false;
 	VkClearColorValue unused = {};
 	BeginRendering(state, nullptr, 0, view, &noColor, &unused, flags, value);
-	state->context->device->vk.CmdEndRendering(state->context->commands[state->context->slot]);
+	state->context->device->vk.CmdEndRendering(CurrentCommands(state->context));
 }
 
 VkCommandBuffer PrepareDraw(PassState *state, PassFormats *formats)
@@ -536,7 +536,7 @@ VkCommandBuffer CopyCommands(PassState *state)
 		return VK_NULL_HANDLE;
 	EndPass(state);
 	CommandContext *context = state->context;
-	return context->commands[context->slot];
+	return CurrentCommands(context);
 }
 
 uint32_t MipSize(uint32_t size, uint32_t mip)
@@ -866,8 +866,8 @@ void ExecuteCommandList(PassState *immediate, PassState *worker)
 		now = local.current;  // where the worker's commands leave it
 	}
 	Record(immediate, &barriers);
-	const VkCommandBuffer secondary = worker->context->commands[worker->context->slot];
-	immediate->context->device->vk.CmdExecuteCommands(immediate->context->commands[immediate->context->slot], 1, &secondary);
+	const VkCommandBuffer secondary = CurrentCommands(worker->context);
+	immediate->context->device->vk.CmdExecuteCommands(CurrentCommands(immediate->context), 1, &secondary);
 	// the immediate's own pipeline binding is gone after a secondary runs
 	immediate->boundCommands = VK_NULL_HANDLE;
 	immediate->stats.Add(worker->stats);

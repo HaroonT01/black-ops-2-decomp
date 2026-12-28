@@ -17,6 +17,9 @@
 #include "enhanced/gfx_vk/vk_renderer.h"
 #include "enhanced/gfx_vk/vk_target.h"
 #include "enhanced/gfx_vk/vk_query.h"
+#include "enhanced/gfx_vk/vk_timing.h"
+#include "enhanced/gfx_vk/vk_skin.h"
+#include "skin_reference.h"
 #include "enhanced/gfx_vk/vk_pass.h"
 #include "enhanced/gfx_vk/vk_model_batch.h"
 #include "enhanced/gfx_vk/vk_latch.h"
@@ -649,14 +652,20 @@ static void RunSamplers(Device *device)
 		&& info.addressModeU == VK_SAMPLER_ADDRESS_MODE_REPEAT && !info.compareEnable, "state 0: point everywhere, wrapping");
 	DescribeSampler(device, 0, 0x10, &info);
 	Check(info.magFilter == VK_FILTER_NEAREST && info.mipmapMode == VK_SAMPLER_MIPMAP_MODE_LINEAR, "bit 4: linear between mips");
-	DescribeSampler(device, 1, 0x02, &info);
-	Check(SamplerFilter(1, 0x02) == 0x14 && info.magFilter == VK_FILTER_LINEAR && info.minFilter == VK_FILTER_LINEAR
+	DescribeSampler(device, 0, 0x02, &info);
+	Check(SamplerFilter(0, 0x02) == 0x14 && info.magFilter == VK_FILTER_LINEAR && info.minFilter == VK_FILTER_LINEAR
 		&& info.mipmapMode == VK_SAMPLER_MIPMAP_MODE_NEAREST && !info.anisotropyEnable, "filter 2: bilinear (D3D11 0x14)");
 	DescribeSampler(device, 2, 0x13, &info);
 	const bool anisotropic = SamplerFilter(2, 0x13) == 0x55 && info.magFilter == VK_FILTER_LINEAR && info.mipmapMode == VK_SAMPLER_MIPMAP_MODE_LINEAR
-		&& (device->samplerAnisotropy ? info.anisotropyEnable && info.maxAnisotropy == std::min(4.0f, device->properties.limits.maxSamplerAnisotropy)
+		&& (device->samplerAnisotropy ? info.anisotropyEnable && info.maxAnisotropy == std::min(16.0f, device->properties.limits.maxSamplerAnisotropy)
 			: !info.anisotropyEnable);
-	Check(anisotropic, "filter 3 at quality 2: anisotropic, 4x (D3D11 0x55)");
+	Check(anisotropic, "filter 3 at quality 2: anisotropic, 16x (D3D11 0x55, P0225)");
+	VkSamplerCreateInfo medium;
+	bool same = true;
+	for (uint32_t s = 0; s < SAMPLER_STATES; ++s)
+		same &= GetSampler(table, 1, s) == GetSampler(table, 2, s);
+	DescribeSampler(device, 1, 0x02, &medium);
+	Check(same && medium.mipmapMode == VK_SAMPLER_MIPMAP_MODE_LINEAR, "Medium quality is High's, blended between mips (P0225)");
 	DescribeSampler(device, 0, 0x05, &info);
 	Check(SamplerFilter(0, 0x05) == 0x95 && info.compareEnable && info.compareOp == VK_COMPARE_OP_GREATER && info.magFilter == VK_FILTER_LINEAR,
 		"filter 5: the shadow comparison, GREATER (D3D11 0x95)");
@@ -1919,6 +1928,224 @@ static void RunQueries(Device *device)
 	Check(waiting && LiveQueryCount(store) == 0 && store->overReleases == 1, "released queries go once their frame has finished");
 	DestroyQueryStore(store);
 	delete store;
+}
+
+// -- the GPU's time for each part of a frame (vk_timing.cpp)
+static float s_times[GPU_PARTS], s_whole;
+static uint32_t s_drawn[GPU_PARTS];
+static int s_timesGiven;
+static void KeepTimes(const float parts[GPU_PARTS], const uint32_t draws[GPU_PARTS], float whole)
+{
+	memcpy(s_drawn, draws, sizeof(s_drawn));
+	memcpy(s_times, parts, sizeof(s_times));
+	s_whole = whole;
+	++s_timesGiven;
+}
+
+static void RunTimes(Device *device)
+{
+	std::printf("-- the GPU's times\n");
+	GpuTimer *timer = new GpuTimer;
+	CreateGpuTimer(timer, device);
+	if (timer->millisecondsPerTick == 0.0)
+	{
+		std::printf("(this device has no clock)\n");
+		delete timer;
+		return;
+	}
+	bool ok = true;
+	// four frames timed, the third with more marks than a frame has places for, then two not
+	for (int i = 0; ok && i < 6; ++i)
+	{
+		VkCommandBuffer commands = VK_NULL_HANDLE;
+		ok = BeginFrame(device, &commands) == FRAME_OK;
+		if (!ok)
+			break;
+		BeginGpuTimes(timer, commands, device->frameNumber % FRAME_SLOTS, i < 4, KeepTimes);
+		for (int j = 0; j < (i == 2 ? 100 : 1); ++j)
+		{
+			MarkGpuPart(timer, commands, GPU_PART_SHADOWS, 5 + 10 * j);
+			MarkGpuPart(timer, commands, GPU_PART_POST, 8 + 10 * j);
+		}
+		EndGpuTimes(timer, commands, 20);
+		ok = EndFrame(device) == FRAME_OK;
+		if (i == 1)
+			Check(s_timesGiven == 0, "nothing given before a timed frame's slot comes round");
+	}
+	float sum = 0.0f;
+	for (float part : s_times)
+		sum += part;
+	Check(ok && s_timesGiven == 4, "each timed frame given once");
+	Check(s_whole >= 0.0f && s_whole < 5000.0f && std::fabs(sum - s_whole) <= 0.001f + s_whole * 0.001f, "the parts add up to the whole");
+	Check(s_drawn[GPU_PART_OTHER] == 5 && s_drawn[GPU_PART_SHADOWS] == 3 && s_drawn[GPU_PART_POST] == 12, "each part has its draws");
+	Check(!timer->on && timer->count[0] == 0 && timer->count[1] == 0, "nothing recorded once it is off");
+	device->vk.DeviceWaitIdle(device->handle);
+	DestroyGpuTimer(timer);
+	delete timer;
+}
+
+// -- animated models bent by the GPU (vk_skin.cpp, model_skin.comp)
+static std::vector<std::vector<SkinInput>> s_skinSurfaces;
+static int s_skinWrites;
+static void WriteTestSurface(const void *surface, uint32_t *vertices)
+{
+	const auto &from = *static_cast<const std::vector<SkinInput> *>(surface);
+	memcpy(vertices, from.data(), from.size() * sizeof(SkinInput));
+	++s_skinWrites;
+}
+
+static void RunSkinning(Device *device)
+{
+	std::printf("-- animated models bent by the GPU\n");
+	if (!device->compute)
+	{
+		std::printf("(this device's queue runs no compute shaders)\n");
+		return;
+	}
+	Allocator *allocator = new Allocator;
+	InitAllocator(allocator, device, 0);
+	Resources *resources = new Resources;
+	InitResources(resources, device, allocator, 0);
+	BufferStore *buffers = new BufferStore;
+	InitBufferStore(buffers, resources);
+	CommandContext *context = new CommandContext;
+	ModelSkinner *skinner = new ModelSkinner;
+	bool ok = CreateContext(context, device, resources, CONTEXT_IMMEDIATE, 0) && CreateSkinner(skinner, resources);
+	Check(ok, "the skinning pipeline made");
+	uint32_t seed = 12345;
+	auto random = [&seed]() { return seed = seed * 1664525u + 1013904223u; };
+	auto real = [&](float range) { return (static_cast<float>(random() >> 8) / 8388608.0f - 1.0f) * range; };
+	enum : uint32_t { BONES = 40, SURFACES = 60, CACHE = 200000 };
+	// surfaces of every size there is, from one vertex to more than a page has left
+	s_skinSurfaces.assign(SURFACES, {});
+	uint32_t total = 0;
+	for (uint32_t s = 0; s < SURFACES; ++s)
+	{
+		const uint32_t count = s == 0 ? 65535 : s == 1 ? 40000 : s < 10 ? s : 1 + (random() >> 8) % 1500;
+		total += count;
+		auto &surface = s_skinSurfaces[s];
+		surface.resize(count);
+		for (SkinInput &v : surface)
+		{
+			for (float &x : v.xyz)
+				x = real(100.0f);
+			v.sign = random() & 256 ? 1.0f : -1.0f;
+			v.color = random();
+			v.texCoord = random();
+			v.normal = random();
+			v.tangent = random();
+			const uint32_t others = (random() >> 8) % 4;  // bones after the first
+			v.bones = (random() >> 8) % BONES;
+			v.weights = v.lastWeight = 0;
+			for (uint32_t i = 1; i <= others; ++i)
+			{
+				v.bones |= (random() >> 8) % BONES << (8 * i);
+				const uint32_t weight = (random() >> 8) % 21845;
+				if (i < 3)
+					v.weights |= weight << (16 * (i - 1));
+				else
+					v.lastWeight = weight;
+			}
+		}
+	}
+	EngineBuffer *out = CreateGpuVertexBuffer(buffers, CACHE * 32);
+	Buffer readback;
+	BufferDesc desc = {};
+	desc.size = CACHE * 32;
+	desc.kind = BUFFER_READBACK;
+	ok = ok && out != nullptr && total < CACHE && CreateBuffer(resources, &desc, &readback);
+	std::vector<unsigned char> engine(CACHE * 32);
+	std::vector<SkinOutput> expected(CACHE);
+	uint32_t wrong = 0, compared = 0;
+	for (int round = 0; ok && round < 3; ++round)
+	{
+		SkinFrame *frame = &skinner->frames[round & 1];
+		uint32_t at = 0;
+		for (uint32_t s = 0; ok && s < SURFACES; ++s)
+		{
+			const auto &surface = s_skinSurfaces[s];
+			const uint32_t count = static_cast<uint32_t>(surface.size());
+			if (s % 7 == 3)  // one the engine bent itself
+			{
+				for (uint32_t i = 0; i < count * 32; ++i)
+					engine[at * 32 + i] = static_cast<unsigned char>(random() >> 16);
+				memcpy(&expected[at], &engine[at * 32], count * 32);
+				AddSkinCopy(frame, at * 32, count * 32);
+			}
+			else
+			{
+				uint32_t first;
+				float *bones = TakeSkinBones(frame, BONES, &first);
+				SkinSurface place;
+				ok = bones != nullptr && FindSkinSurface(skinner, &surface, count, WriteTestSurface, &place) && AddSkinJob(frame, place, first, at, count);
+				for (uint32_t i = 0; ok && i < BONES * 12; ++i)
+					bones[i] = real(i % 12 < 9 ? 1.0f : 5000.0f);
+				for (uint32_t i = 0; ok && i < count; ++i)
+					SkinVertex(surface[i], bones, &expected[at + i]);
+			}
+			at += count;
+		}
+		FlushUploads(resources);
+		VkCommandBuffer commands = VK_NULL_HANDLE;
+		ok = ok && BeginFrame(device, &commands) == FRAME_OK;
+		if (!ok)
+			break;
+		commands = BeginContext(context, device->frameNumber % FRAME_SLOTS, nullptr);
+		RecordSkinning(skinner, frame, context, &out->buffer, engine.data(), at * 32);
+		ok = frame->jobCount == 0 && frame->copyCount == 0 && frame->boneCount == 0;
+		VkMemoryBarrier2 barrier = {};
+		barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+		barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+		barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+		barrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+		barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
+		VkDependencyInfo dependency = {};
+		dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		dependency.memoryBarrierCount = 1;
+		dependency.pMemoryBarriers = &barrier;
+		device->vk.CmdPipelineBarrier2(commands, &dependency);
+		const VkBufferCopy region = {0, 0, at * 32ull};
+		device->vk.CmdCopyBuffer(commands, out->buffer.handle, readback.handle, 1, &region);
+		EndContext(context);
+		uint32_t count;
+		const VkCommandBuffer *list = ContextCommands(context, &count);
+		ok = EndFrame(device, list, count) == FRAME_OK && ok;
+		device->vk.DeviceWaitIdle(device->handle);
+		const auto *got = static_cast<const SkinOutput *>(readback.memory.mapped);
+		for (uint32_t i = 0; i < at; ++i)
+			wrong += memcmp(&got[i], &expected[i], 32) != 0;
+		compared += at;
+	}
+	std::printf("     %u vertices in three frames, %u different\n", compared, wrong);
+	Check(ok && compared != 0 && wrong == 0, "every vertex is the CPU's, bit for bit, in frames that mix jobs and copies");
+	const uint32_t bent = SURFACES - SURFACES / 7 - (SURFACES % 7 > 3 ? 1 : 0);
+	Check(ok && s_skinWrites == static_cast<int>(bent) && skinner->pages[1].live != 0 && skinner->pages[2].buffer.size == 0, "each surface uploaded once, in two pages");
+	// unloaded: the pages are used again once the frames that may read them are done
+	for (const auto &surface : s_skinSurfaces)
+		ReleaseSkinSurface(skinner, &surface);
+	bool empty = skinner->surfaceCount == 0 && skinner->pages[0].live == 0 && skinner->pages[1].live == 0;
+	SkinSurface place = {};
+	ok = ok && FindSkinSurface(skinner, &s_skinSurfaces[1], 40000, WriteTestSurface, &place) && !(place.page == 0 && place.firstVertex == 0);
+	ReleaseSkinSurface(skinner, &s_skinSurfaces[1]);
+	for (int i = 0; ok && i < 3; ++i)
+	{
+		VkCommandBuffer commands = VK_NULL_HANDLE;
+		ok = BeginFrame(device, &commands) == FRAME_OK && EndFrame(device) == FRAME_OK;
+	}
+	device->vk.DeviceWaitIdle(device->handle);
+	ok = ok && FindSkinSurface(skinner, &s_skinSurfaces[1], 40000, WriteTestSurface, &place) && place.page == 0 && place.firstVertex == 0;
+	Check(ok && empty, "released surfaces give their room back, but not to a frame that may still read it");
+	DestroyBuffer(resources, &readback);
+	DestroySkinner(skinner);
+	DestroyBufferStore(buffers);
+	DestroyContext(context);
+	DestroyResources(resources);
+	DestroyAllocator(allocator);
+	delete skinner;
+	delete context;
+	delete buffers;
+	delete resources;
+	delete allocator;
 }
 
 // -- bound state and render passes (vk_pass.cpp), in real frames
@@ -3195,16 +3422,23 @@ static void RunDraws(Device *device, const char *shaderDir)
 		ClearColor(state, firstView, black);
 		Constants records{};
 		const auto before = state->draws;
-		instanced = SetConstants(state, 3, modelData[2], MODEL_BYTES) && AllocateConstants(context, MODEL_BYTES * 2, &records);
+		instanced = SetConstants(state, 3, modelData[2], MODEL_BYTES) && AllocateModels(context, 2, &records);
 		if (instanced)
 		{
 			memcpy(records.data, modelData, MODEL_BYTES * 2);
-			Check(!DrawModelBatch(state, pipelines, 6, 3, 2, records, 1, true)
+			Check(records.offset % MODEL_RECORD == 0 && !DrawModelBatch(state, pipelines, 6, 3, 2, records, 0, true)
 			      && !DrawModelBatch(state, pipelines, 6, 3, 2, records, MODEL_BATCH + 1, true), "invalid instance counts rejected");
-			instanced = DrawModelBatch(state, pipelines, 6, 3, 2, records, 2, true);
+			// each model a draw of its own, and both again as one: nothing is bound between the three, one indirect draw
+			Constants second = records;
+			second.offset += MODEL_RECORD;
+			second.data = static_cast<unsigned char *>(records.data) + MODEL_RECORD;
+			instanced = DrawModelBatch(state, pipelines, 6, 3, 2, records, 1, true) && DrawModelBatch(state, pipelines, 6, 3, 2, second, 1, true)
+			         && DrawModelBatch(state, pipelines, 6, 3, 2, records, 2, true) && DrawModelBatch(state, pipelines, 6, 3, 2, second, 1, true);
+			Check(context->pendingCount == 4 && context->indirectDraws == 0, "draws that differ only in their models are kept together");
 			DrawIndexed(state, pipelines, 6, 3, 2);
-			Check(state->draws == before + 2 && state->stats.modelBatches == 1 && state->stats.batchedModels == 2,
-			      "one instanced draw and one ordinary draw");
+			Check(context->pendingCount == 1 && context->indirectDraws == (device->multiDrawIndirect ? 1u : 0u), "and recorded as one indirect draw when another pipeline is bound");
+			Check(state->draws == before + 5 && state->stats.modelBatches == 4 && state->stats.batchedModels == 5,
+			      "four instanced draws and one ordinary draw");
 		}
 		EndPass(state);
 		instanced = EndContext(context) && EndFrame(device, &commands, 1) == FRAME_OK && instanced;
@@ -3311,6 +3545,82 @@ static void RunBuffers(Device *device)
 		&& std::memcmp(readback.memory.mapped, vertices.data(), 4000) == 0;
 	Check(ok, "a static vertex buffer holds the zone's bytes");
 	DestroyBuffer(resources, &readback);
+
+	// many of a zone's buffers in one page: the same handle, vertex data at a multiple of every stride, all of it intact
+	std::vector<std::vector<unsigned char>> data;
+	std::vector<EngineBuffer *> parts;
+	for (uint32_t i = 0; i < 40; ++i)
+	{
+		data.push_back(RandomBytes(random, 32 + 4 * (random() % 5000)));
+		parts.push_back(CreateEngineBuffer(store, static_cast<uint32_t>(data[i].size()), i % 4 == 3 ? ENGINE_INDEX_BUFFER : ENGINE_VERTEX_BUFFER, false, data[i].data()));
+	}
+	const auto intact = [&]() {
+		std::vector<std::pair<uint64_t, uint64_t>> taken;
+		for (uint32_t i = 0; i < parts.size(); ++i)
+		{
+			if (parts[i] == nullptr)
+				continue;
+			const bool index = parts[i]->use == ENGINE_INDEX_BUFFER;
+			const EngineBuffer *const like = index ? parts[3] : zone;
+			const uint64_t at = EngineBufferOffset(parts[i]), size = data[i].size();
+			if (parts[i]->buffer.handle != like->buffer.handle || (!index && (at % 32 || at % 36 || at % 44)) || at % 2)
+				return false;
+			for (const auto &other : taken)
+				if (other.first >> 40 == uint64_t(index) && at < (other.second & 0xFFFFFFFFFFull) && (other.first & 0xFFFFFFFFFFull) < at + size)
+					return false;
+			taken.push_back({at | uint64_t(index) << 40, at + size});
+			BufferDesc desc = {size, 0, BUFFER_READBACK};
+			Buffer copy = {};
+			const bool same = CreateBuffer(resources, &desc, &copy) && CopyBuffer(resources, &parts[i]->buffer, at, &copy, 0, size)
+				&& FlushUploads(resources) && std::memcmp(copy.memory.mapped, data[i].data(), size) == 0;
+			DestroyBuffer(resources, &copy);
+			if (!same)
+				return false;
+		}
+		return true;
+	};
+	Check(intact(), "static buffers share a page: apart from each other, vertex data at a multiple of every stride");
+	for (uint32_t i = 0; i < 40; i += 1 + (i & 1))
+	{
+		if (i == 3)
+			continue;
+		ReleaseEngineBuffer(store, parts[i], 0);
+		data[i] = RandomBytes(random, 32 + 4 * (random() % 9000));
+		parts[i] = nullptr;
+	}
+	CollectReleasedBuffers(store, 0);
+	for (uint32_t i = 0; i < 40; ++i)
+		if (parts[i] == nullptr)
+			parts[i] = CreateEngineBuffer(store, static_cast<uint32_t>(data[i].size()), i % 4 == 3 ? ENGINE_INDEX_BUFFER : ENGINE_VERTEX_BUFFER, false, data[i].data());
+	Check(intact(), "freed pieces are used again");
+	const std::vector<unsigned char> large(BUFFER_PAGE_SIZE / 2 + 4, 7);
+	EngineBuffer *own = CreateEngineBuffer(store, static_cast<uint32_t>(large.size()), ENGINE_VERTEX_BUFFER, false, large.data());
+	Check(own != nullptr && own->page == BUFFER_NO_PAGE && own->base == 0 && own->buffer.handle != zone->buffer.handle, "a large one has a buffer of its own");
+	ReleaseEngineBuffer(store, own, 0);
+	for (EngineBuffer *part : parts)
+		ReleaseEngineBuffer(store, part, 0);
+	CollectReleasedBuffers(store, 0);
+	uint32_t pages = 0;
+	for (const BufferPage &page : store->pages)
+		pages += page.buffer.handle != VK_NULL_HANDLE;
+	Check(pages == 1 && store->pages[zone->page].used == 1 && store->ranges[store->pages[zone->page].first].size == VERTEX_DATA_ALIGNMENT * 2,
+		"with the others gone their page is one free piece again, and an empty page is given back");
+	const uint32_t offsets[3] = {4400, 1000, 36}, strides[3] = {44, 8, 0};
+	Check(BaseVertex(offsets, strides, 1) == 100 && BaseVertex(offsets, strides, 3) == 100 && BaseVertex(offsets + 1, strides + 1, 2) == 125 &&
+		BaseVertex(offsets, strides, 0) == 0, "the vertices every stream can skip");
+	// the world's groups of vertices, at multiples of 16 bytes: each moves to a multiple of 36, still apart from the next
+	EngineBuffer world = {};
+	bool apart = WorldVertexOffset(&world, 100) == 100 && WorldVertexOffset(nullptr, 100) == 100;
+	world.vertexStep = 36;
+	uint32_t end = 0, placedEnd = 0;
+	for (uint32_t i = 0; i < 2000; ++i)
+	{
+		const uint32_t start = (end + 15) / 16 * 16, size = 36 * (1 + random() % 300), placed = WorldVertexOffset(&world, start);
+		apart = apart && placed % 36 == 0 && placed >= placedEnd && placed < start + 36;
+		end = start + size;
+		placedEnd = placed + size;
+	}
+	Check(apart, "the world's vertex groups at multiples of a vertex's size, in order and apart");
 	Check(MapEngineBuffer(store, zone, true, 0) == nullptr, "a static buffer can't be mapped");
 	Check(CreateEngineBuffer(store, 0, ENGINE_VERTEX_BUFFER, true, nullptr) == nullptr
 		&& CreateEngineBuffer(store, 64, ENGINE_INDEX_BUFFER, false, nullptr) == nullptr, "an empty buffer, or a static one without data, refused");
@@ -3517,6 +3827,8 @@ int main(int argc, char **argv)
 	RunTextures(&device);
 	RunTargets(&device);
 	RunQueries(&device);
+	RunTimes(&device);
+	RunSkinning(&device);
 	RunPasses(&device);
 	RunCopies(&device);
 	RunDynamicTextures(&device);

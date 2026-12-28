@@ -134,7 +134,7 @@ jobs:
       - name: Device layer on lavapipe, and again under the validation layers
         run: python tests/vulkan/test_device.py --require-validation
       - name: The late latch's compute shader is the one compiled in
-        run: python tools/shaders/compile_camera_latch.py --check
+        run: python tools/shaders/compile_camera_latch.py --check && python tools/shaders/compile_model_skin.py --check
       - name: The late latch's arithmetic and the frame pacer (tests/vulkan/camera_latch_runner.cpp)
         run: clang++ -std=c++20 -O2 -Wall -Wextra -Werror -Ienhanced/include tests/vulkan/camera_latch_runner.cpp -o /tmp/camera_latch_runner && /tmp/camera_latch_runner
       - name: Display mode lists on the host (tests/vulkan/test_display_modes.py)
@@ -154,6 +154,8 @@ jobs:
       - run: python tools/fetch_originals.py t6mp_msstore originals --only exe
       - name: Enhanced build with the Vulkan renderer's code (Windows x64)
         run: python tools/build_recon.py --build t6mp_msstore --enhanced --vulkan
+      - name: The animated models' bones are the game's (P0223)
+        run: python tests/enhanced/run.py --build t6mp_msstore --vulkan -k P0223
       - name: The late latch gives the camera the game would have
         run: |
           python -m pip install -q numpy==2.2.1
@@ -167,12 +169,13 @@ jobs:
       - run: python tools/fetch_originals.py t6zm_msstore originals --only exe
       - name: Zombies' enhanced build with the Vulkan renderer's code (Windows x64)
         run: python tools/build_recon.py --build t6zm_msstore --enhanced --vulkan
+      - run: python tests/enhanced/run.py --build t6zm_msstore --vulkan -k P0223
       - run: python tests/vulkan/test_latch_scene.py --build t6zm_msstore
       - run: python tools/fetch_originals.py t6sp_msstore originals --only exe
       - name: Campaign SIMD against the Store executable (baseline ISA for the emulator)
         run: |
           python tools/build_recon.py --build t6sp_msstore --enhanced --vulkan
-          for patch in P0069 P0070 P0072 P0074 P0198 P0202 P0203 P0205 P0208 P0209 P0210 P0211 P0221; do
+          for patch in P0069 P0070 P0072 P0074 P0198 P0202 P0203 P0205 P0208 P0209 P0210 P0211 P0221 P0223; do
             python tests/enhanced/run.py --build t6sp_msstore --vulkan -k "$patch"
           done
       - name: The campaign's runtime package (Windows x64), which fails on code the campaign's exe has otherwise

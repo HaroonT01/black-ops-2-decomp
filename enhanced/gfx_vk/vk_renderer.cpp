@@ -48,6 +48,8 @@ bool CreateRenderer(Renderer *renderer, const RendererDesc *desc)
 	InitBufferStore(&renderer->buffers, &renderer->resources);
 	if (!CreateQueryStore(&renderer->queries, &renderer->device))
 		return Fail(renderer, API_NAME ": the query pool could not be created");
+	CreateSkinner(&renderer->skinner, &renderer->resources);  // without it the CPU bends the models
+	CreateGpuTimer(&renderer->timer, &renderer->device);
 	if (!CreateContext(&renderer->immediate, &renderer->device, &renderer->resources, CONTEXT_IMMEDIATE, 0))
 		return Fail(renderer, API_NAME ": the render thread's command context could not be created");
 	InitPassState(&renderer->immediatePass, &renderer->immediate);
@@ -72,6 +74,8 @@ void DestroyRenderer(Renderer *renderer)
 	for (uint32_t i = 0; i < renderer->deferredCount; ++i)
 		DestroyContext(&renderer->deferred[i]);
 	DestroyContext(&renderer->immediate);
+	DestroySkinner(&renderer->skinner);
+	DestroyGpuTimer(&renderer->timer);
 	DestroyQueryStore(&renderer->queries);
 	DestroyBufferStore(&renderer->buffers);
 	DestroyShaderStore(&renderer->shaders);
@@ -172,6 +176,7 @@ CommandContext *RendererFrameContext(Renderer *renderer)
 		return nullptr;
 	}
 	renderer->immediatePass.open = false;  // a pass never outlives its frame; what is bound does
+	BeginGpuTimes(&renderer->timer, CurrentCommands(&renderer->immediate), renderer->immediate.slot, renderer->timeGpu, renderer->gpuTimes);
 	return &renderer->immediate;
 }
 
@@ -201,6 +206,14 @@ PassState *RendererPass(Renderer *renderer, void *engineContext)
 	return pass;
 }
 
+void RendererPart(Renderer *renderer, GpuPart part)
+{
+	if (!renderer->timer.on || !renderer->immediate.recording)
+		return;
+	EndPass(&renderer->immediatePass);
+	MarkGpuPart(&renderer->timer, CurrentCommands(&renderer->immediate), part, renderer->immediatePass.stats.attempts);
+}
+
 namespace {
 
 FrameStatus EndRendererFrame(Renderer *renderer, bool present)
@@ -208,6 +221,7 @@ FrameStatus EndRendererFrame(Renderer *renderer, bool present)
 	if (RendererFrameContext(renderer) == nullptr)
 		return FRAME_FAILED;
 	EndPass(&renderer->immediatePass);
+	EndGpuTimes(&renderer->timer, CurrentCommands(&renderer->immediate), renderer->immediatePass.stats.attempts);
 	// the textures uploaded since the last frame, before the frame that draws with them (the same queue: the upload
 	// batch runs first). Images still in the batch were drawn as in their resting layout (vk_draw.cpp ReadLayout).
 	FlushEngineTextures(&renderer->textures);

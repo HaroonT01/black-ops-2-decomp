@@ -34,7 +34,18 @@ jobs:
         run: DIRECTX_HEADERS="$(cygpath -m "$PWD/../directx-headers")" python tests/d3d12/test_latency.py
       - name: Intel's library is the one we expect
         run: python tools/fetch_xell.py xell
+      - name: The renderer's own shaders compiled (tools/shaders/compile_d3d12.py --from takes them)
+        run: python tools/shaders/compile_d3d12.py --to own-shaders
+      - uses: actions/upload-artifact@v4
+        with:
+          name: own-shaders
+          path: own-shaders
       - run: g++ -std=c++20 -O2 -Wall -Werror -static tests/d3d12/shader_probe.cpp -o shader_probe.exe -ld3d12 -ldxgi
+      - name: Animated models bent as the CPU bends them, bit for bit
+        shell: bash
+        run: |
+          g++ -std=c++20 -O2 -ffp-contract=off -Wall -static -Ienhanced/include tests/d3d12/model_skin.cpp -o model_skin.exe -ld3d12 -ldxgi
+          ./model_skin.exe
       - run: python tools/shaders/extract.py zones dxbc
       - name: Multiplayer's shaders
         run: ./shader_probe.exe dxbc --warp

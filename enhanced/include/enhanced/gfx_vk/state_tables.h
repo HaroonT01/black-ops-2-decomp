@@ -32,10 +32,17 @@ enum : uint32_t
 	FILTER_COMPARISON = 0x80,
 };
 
-// The D3D11_FILTER value the engine's table gives a state at a quality (clamped to 0-2).
+// P0225 (B1360): how many samples along a texture's slant r_texFilterQuality (Low, Medium, High in the menu) takes. The
+// original takes 1 << quality, 2 at its default (Medium): a floor or wall seen at a slant is a blur a few steps away that
+// sharpens as you walk up to it. Medium and High are both 16 here, because a player's saved settings have the original's
+// default in them; Low stays the original's, for a slow graphics card.
+constexpr uint32_t MAX_ANISOTROPY[3] = {1, 16, 16};
+
+// The D3D11_FILTER value the engine's table gives a state at a quality (clamped to 0-2). Medium takes High's row (P0225):
+// the two differ only in the states without a mip filter, which switch from one mip to the next at a visible line.
 inline uint32_t SamplerFilter(uint32_t quality, uint32_t samplerState)
 {
-	if (quality >= 3u)
+	if (quality >= 1u)
 		quality = 3u - 1;
 	// the filter field has 8 values and a row 6 pairs: filters 6 and 7 read into the next row, as the engine's unchecked
 	// index does. Past the last row the engine reads the uninitialised stack after its local copy of the table

@@ -35,7 +35,7 @@ void DescribeSampler(const Device *device, uint32_t quality, uint32_t samplerSta
 	info->addressModeV = address[(samplerState >> 6) & 1];
 	info->addressModeW = address[(samplerState >> 7) & 1];
 	// D3D11 takes MaxAnisotropy only with an anisotropic filter
-	float maxAnisotropy = static_cast<float>(1u << quality);
+	float maxAnisotropy = static_cast<float>(MAX_ANISOTROPY[quality]);
 	if (maxAnisotropy > device->properties.limits.maxSamplerAnisotropy)
 		maxAnisotropy = device->properties.limits.maxSamplerAnisotropy;
 	info->anisotropyEnable = anisotropic && device->samplerAnisotropy && maxAnisotropy > 1.0f ? VK_TRUE : VK_FALSE;

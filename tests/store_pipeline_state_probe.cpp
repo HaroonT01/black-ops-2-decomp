@@ -1060,7 +1060,7 @@ void RB_BeginFrame(const void *) {}
 void RB_Draw3D() {}
 void RB_SwapBuffers() {}
 void R_CheckAndApplyVidRestart() {}
-bool Image_ReleaseStreamedResources(GfxImage *) { return false; }
+bool Image_LoadStreamed(GfxImage *) { return false; }
 void R_ConvertModelLightingSample(const GfxDecodedLightGridColors *,unsigned char *) {}
 int Sys_Milliseconds() { return 0; }
 int Dvar_ValuesEqual(dvarType_t,DvarValue,DvarValue) { return 1; }

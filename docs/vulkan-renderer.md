@@ -59,7 +59,7 @@ The engine's own boundary is small, because the renderer was written as a back e
 | Samplers | R_HW_ForceSamplerState, R_ForceDefaultSamplers | sampler states by sampler-state bits | samplers by the same bits |
 | Static geometry | Load_VertexBuffer, Load_IndexBuffer | immutable buffers | device-local buffers, uploaded at load |
 | Dynamic geometry | R_InitDynamicMesh, R_InitDynamicVertexBufferState, RB_UploadDynamicBuffers, R_SetVertexData, R_SetIndexDataIndexCount, R_SetQuadMeshData, R_UploadModelLighting | `Map(WRITE_DISCARD)` | persistently mapped rings |
-| Textures | Image_Create2DTexture_PC, Image_Create3DTexture_PC, Image_CreateCubeTexture_PC, Store_ImageUploadData, Store_ImageUploadVolume, Image_Release, Image_ReleaseStreamed, RB_PCCopyImageGenMIPCmd | textures and shader resource views | images and views, uploaded at load and by the streamer |
+| Textures | Image_Create2DTexture_PC, Image_Create3DTexture_PC, Image_CreateCubeTexture_PC, Store_ImageUploadData, Store_ImageUploadVolume, Image_Release, R_DelayLoadImage, RB_PCCopyImageGenMIPCmd | textures and shader resource views | images and views, uploaded at load and by the streamer |
 | Render targets | R_InitRenderTargets, R_AllocateTempRenderTarget, R_ShareRenderTargetMip, Store_ImageSetupRenderTarget, R_InitSizedRenderTargetImage, Store_InitSizedTargetWithDepth, R_CreateDepthReadImage, the shutdown functions | textures with target and depth views (`store_renderTargets[72]`) | images with attachment views |
 | Binding and drawing | R_SetRenderTarget, Store_ClearScreen, R_ChangeDepthRange, R_SetupPass, R_SetupPassPerObjectArgs, R_SetPassShaderStableArguments, R_SetReflectionProbe, R_TextureOverride, R_SetStreamSource, R_ClearAllStreamSources, R_DrawIndexedPrimitive, the R_Tess* and R_Draw* functions, RB_EndTessSurface | context calls | the same functions recording Vulkan |
 | Resolves, copies | R_Resolve, R_ResolveFloatZ, RB_FilterImage, R_GetBackBufferData | `ResolveSubresource`, `CopyResource` | resolves and copies |
@@ -481,7 +481,7 @@ extraction and the test take any zone list; `tools/shaders/extract.py`). Those a
    - The frame's commands and the front end's pieces (`rb_backend_store.cpp`, `r_ui3d.cpp`, `r_image_store.cpp`,
      R_GetMonitorDimensions in `r_init.cpp`): RB_CallExecuteRenderCommands (its end-of-frame fence an event query),
      RB_SetUIStencilState, RB_UI3D_RenderToTexture and R_UI3D_Shutdown (the front end's 3D windows),
-     Image_ReleaseStreamed (the fallback texture shared with a reference of its own, as the faithful AddRef),
+     R_DelayLoadImage (the fallback texture shared with a reference of its own, as the faithful AddRef),
      Store_ReleaseStateObjects (nothing to release: samplers exist for every quality and state objects live with the
      renderer) and R_GetMonitorDimensions (r_monitor in EnumDisplayMonitors' order). RB_SetGammaRamp applies the
      faithful brightness curve only while exclusive fullscreen is held, as DXGI's gamma control does, through the
@@ -640,6 +640,13 @@ Both are CPU times included in render time. The maxima are per call. The final f
 across the immediate context and executed workers. Compare `attempts` with `pipelines` and `samplers` to see how
 often draws require table lookups. `dynamic`, `vertex` and `index` count emitted state commands. Check the existing
 render time and main-thread waits to determine whether lower command counts improve frame time.
+
+`gpu` (P0222, in Direct3D 12 as well) is the graphics card's time for a frame, average and maximum, then its parts:
+animated models, shadow maps, the depth prepass, the opaque scene, its resolves and ambient occlusion, transparent surfaces and effects,
+the post effects, the HUD and menus, and whatever comes before the scene, each as `milliseconds in draws`. They are read from the GPU's own clock when the
+frame's slot is used again, so nothing waits for them (`vk_timing.h`). A mark waits for the work before it, so a part's
+time is what it adds to the frame, and work that would have overlapped the next part is counted apart. When `gpu` is
+close to the time between frames, the graphics card is the limit; when it is well below, the processor or a cap is.
 
 ## Start-up log
 

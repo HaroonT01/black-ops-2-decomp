@@ -84,10 +84,11 @@ void RB_UploadDynamicBuffers(GfxMeshData *mesh)
 	}
 }
 
-// The render thread's uploads before its frame (the skinned vertex cache and the three dynamic meshes), then the
+// The render thread's work before its frame (the animated models, r_model_skin.cpp, and the three dynamic meshes), then the
 // frame; as enhanced/gfx_d3d/rb_backend.cpp's, through the Vulkan maps.
 void RB_RenderThreadFrame();
 void R_VkApplyFullscreenRequest();
+void R_VkSkinModels(GfxBackEndData *data);
 void RB_RenderThreadDrawFrame()
 {
 	// a fullscreen change asked for on another thread (the window procedure), made between frames
@@ -95,15 +96,7 @@ void RB_RenderThreadDrawFrame()
 	R_VkFrameDrawn();  // P0166
 	Sys_EnterCriticalSection(CRITSECT_DXCONTEXT);
 	GfxBackEndData *data = static_cast<GfxBackEndData *>(s_renderThreadBackEndData);
-	GfxVertexBufferState *skinnedCacheVb = data->skinnedCacheVb;
-	if (skinnedCacheVb->buffer)
-	{
-		int bytes = skinnedCacheVb->total;
-		if (skinnedCacheVb->used < bytes)
-			bytes = skinnedCacheVb->used;
-		if (void *mapped = MapDiscard(skinnedCacheVb->buffer))
-			memcpy(mapped, skinnedCacheVb->verts, bytes);
-	}
+	R_VkSkinModels(data);  // P0223
 	RB_UploadDynamicBuffers(&data->markMesh);
 	RB_UploadDynamicBuffers(data->codeMeshPtr);
 	RB_UploadDynamicBuffers(&data->glassMesh);
@@ -273,6 +266,8 @@ void RB_SwapBuffers()
 		FrameTiming_Add(FRAME_TIMING_VK_PRESENT, start);
 		FrameTiming_SubmitDrawStats(renderer->immediatePass.stats);
 		renderer->immediatePass.stats = {};
+		renderer->timeGpu = start != 0;  // P0222
+		renderer->gpuTimes = FrameTiming_GpuTimes;
 		EndBackBufferRead(renderer, copy, readback, framesBefore);
 	}
 	WebM_FrameAllAutoFrames();

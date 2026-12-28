@@ -343,7 +343,7 @@ bool LatchedConstants(PassState *state, CameraLatch *latch, uint32_t slot, D3D12
 }
 
 // `models`: the records of a batch, whose first the draw reads as cb3 (DrawModelBatch); null: what is bound.
-Commands BindDraw(PassState *state, PipelineTable *pipelines, DrawTopology topology, const Constants *models = nullptr)
+Commands BindDraw(PassState *state, PipelineTable *pipelines, DrawTopology topology, const Constants *models = nullptr, int32_t *baseVertex = nullptr)
 {
 	PassFormats formats;
 	const Commands commands = PrepareDraw(state, &formats);
@@ -476,14 +476,28 @@ Commands BindDraw(PassState *state, PipelineTable *pipelines, DrawTopology topol
 		}
 	}
 
-	for (uint32_t i = 0; i < state->vertexLayout->bindingCount; ++i)
+	const uint32_t streams = state->vertexLayout->bindingCount;
+	DeviceSize offsets[PIPELINE_MAX_VERTEX_BINDINGS];
+	uint32_t strides[PIPELINE_MAX_VERTEX_BINDINGS];
+	for (uint32_t i = 0; i < streams; ++i)
 	{
 		const uint32_t binding = state->vertexLayout->bindings[i].binding;
-		EngineBuffer *const buffer = binding < PIPELINE_MAX_VERTEX_BINDINGS ? state->streams[binding].buffer : nullptr;
+		const EngineBuffer *const buffer = binding < PIPELINE_MAX_VERTEX_BINDINGS ? state->streams[binding].buffer : nullptr;
 		if (buffer == nullptr)
 			return nullptr;
-		const DeviceSize offset = EngineBufferOffset(buffer) + state->streams[binding].offset;
-		const D3D12_VERTEX_BUFFER_VIEW view = {buffer->buffer.address + offset, static_cast<UINT>(buffer->buffer.size - offset), state->streams[binding].stride};
+		offsets[i] = EngineBufferOffset(buffer) + state->streams[binding].offset;
+		strides[i] = state->streams[binding].stride;
+	}
+	// what all of them can skip goes into the draw (P0226): the next one, elsewhere in the same buffers, binds nothing
+	const uint32_t vertices = baseVertex != nullptr ? BaseVertex(offsets, strides, streams) : 0;
+	if (baseVertex != nullptr)
+		*baseVertex += static_cast<int32_t>(vertices);
+	for (uint32_t i = 0; i < streams; ++i)
+	{
+		const uint32_t binding = state->vertexLayout->bindings[i].binding;
+		const EngineBuffer *const buffer = state->streams[binding].buffer;
+		const DeviceSize offset = offsets[i] - static_cast<DeviceSize>(vertices) * strides[i];
+		const D3D12_VERTEX_BUFFER_VIEW view = {buffer->buffer.address + offset, static_cast<UINT>(buffer->buffer.size - offset), strides[i]};
 		if (memcmp(&bound.vertices[binding], &view, sizeof(view)) == 0)
 			continue;
 		commands->IASetVertexBuffers(binding, 1, &view);
@@ -493,17 +507,18 @@ Commands BindDraw(PassState *state, PipelineTable *pipelines, DrawTopology topol
 	return commands;
 }
 
-// The index buffer, for a list BindDraw has made ready
-void BindIndices(PassState *state, Commands commands)
+// The index buffer, for a list BindDraw has made ready. The first index in it of what the engine bound.
+uint32_t BindIndices(PassState *state, Commands commands)
 {
 	const EngineBuffer *buffer = state->indexBuffer;
-	const DeviceSize offset = EngineBufferOffset(buffer) + state->indexOffset;
-	const D3D12_INDEX_BUFFER_VIEW view = {buffer->buffer.address + offset, static_cast<UINT>(buffer->buffer.size - offset), DXGI_FORMAT_R16_UINT};
-	if (state->bound.index == view.BufferLocation)
-		return;
-	commands->IASetIndexBuffer(&view);
-	state->bound.index = view.BufferLocation;
-	++state->stats.indexBinds;
+	const D3D12_INDEX_BUFFER_VIEW view = {buffer->buffer.address, static_cast<UINT>(buffer->buffer.size), DXGI_FORMAT_R16_UINT};
+	if (state->bound.index != view.BufferLocation)
+	{
+		commands->IASetIndexBuffer(&view);
+		state->bound.index = view.BufferLocation;
+		++state->stats.indexBinds;
+	}
+	return static_cast<uint32_t>((EngineBufferOffset(buffer) + state->indexOffset) / 2);
 }
 
 }  // namespace
@@ -511,15 +526,21 @@ void BindIndices(PassState *state, Commands commands)
 void DrawIndexed(PassState *state, PipelineTable *pipelines, uint32_t indexCount, uint32_t firstIndex, int32_t baseVertex)
 {
 	const Commands commands = state->vertexShader != nullptr && state->vertexLayout != nullptr && state->indexBuffer != nullptr
-		? BindDraw(state, pipelines, TOPOLOGY_TRIANGLE_LIST) : nullptr;
+		? BindDraw(state, pipelines, TOPOLOGY_TRIANGLE_LIST, nullptr, &baseVertex) : nullptr;
 	if (commands == nullptr)
 	{
 		++state->skippedDraws;
 		return;
 	}
-	BindIndices(state, commands);
+	firstIndex += BindIndices(state, commands);
 	commands->DrawIndexedInstanced(indexCount, 1, firstIndex, baseVertex, 0);
 	++state->draws;
+	++state->stats.runs;
+}
+
+bool AllocateModels(CommandContext *context, uint32_t count, Constants *records)
+{
+	return AllocateConstants(context, count * MODEL_RECORD, records);
 }
 
 // Everything is bound once, and then only cb3 moves from one model's record to the next: a root constant buffer is an
@@ -530,10 +551,10 @@ bool DrawModelBatch(PassState *state, PipelineTable *pipelines, uint32_t indexCo
 {
 	if (count < 2 || records.buffer == nullptr || !CanInstanceModels(state, lit) || state->vertexLayout == nullptr || state->indexBuffer == nullptr)
 		return false;
-	const Commands commands = BindDraw(state, pipelines, TOPOLOGY_TRIANGLE_LIST, &records);
+	const Commands commands = BindDraw(state, pipelines, TOPOLOGY_TRIANGLE_LIST, &records, &baseVertex);
 	if (commands == nullptr)
 		return false;
-	BindIndices(state, commands);
+	firstIndex += BindIndices(state, commands);
 	D3D12_GPU_VIRTUAL_ADDRESS address = state->bound.constants[ROOT_MODEL];
 	commands->DrawIndexedInstanced(indexCount, 1, firstIndex, baseVertex, 0);
 	for (uint32_t i = 1; i < count; ++i)
@@ -544,6 +565,7 @@ bool DrawModelBatch(PassState *state, PipelineTable *pipelines, uint32_t indexCo
 	}
 	state->bound.constants[ROOT_MODEL] = address;
 	state->draws += count;
+	state->stats.runs += count;
 	++state->stats.modelBatches;
 	state->stats.batchedModels += count;
 	return true;
@@ -559,6 +581,7 @@ void Draw(PassState *state, PipelineTable *pipelines, DrawTopology topology, uin
 	}
 	commands->DrawInstanced(vertexCount, 1, firstVertex, 0);
 	++state->draws;
+	++state->stats.runs;
 }
 
 void CopyStagingToImage(PassState *state, StagingTexture *source, Image *destination)

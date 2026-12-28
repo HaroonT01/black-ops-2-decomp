@@ -30,6 +30,7 @@ struct ShaderBindings
 	// constants' set. A vertex shader's reads of a camera matrix's rows (CameraRow) are turned by it. NO_CAMERA_BINDING:
 	// the shader is compiled as it is.
 	uint32_t cameraBinding = 0xFFFFFFFFu;
+	uint32_t modelBinding = 0;              // the variant with models' records: a storage block, in the constants' set
 };
 
 enum : uint32_t { NO_CAMERA_BINDING = 0xFFFFFFFFu };
@@ -60,9 +61,9 @@ enum ShaderStage : uint32_t { SHADER_STAGE_VERTEX, SHADER_STAGE_PIXEL };
 // The texture dimensions a shader declares (D3D10_SB_RESOURCE_DIMENSION values).
 enum ShaderTextureDim : uint8_t { SHADER_TEX_NONE = 0, SHADER_TEX_2D = 3, SHADER_TEX_2DMS = 4, SHADER_TEX_3D = 5, SHADER_TEX_CUBE = 6 };
 
-// Static draws store up to 64 complete cb3 records in one 12 KiB uniform block.
+// Static models' cb3 records are consecutive in constant memory; a batch is up to 64 of one surface's.
 enum : uint32_t { MODEL_ROWS = 12, MODEL_BYTES = MODEL_ROWS * 16, MODEL_BATCH = 64 };
-// From one model's record to the next in a batch: an array the shader indexes, or in Direct3D 12 a constant buffer each
+// From one model's record to the next in a batch: an array the shader indexes by instance (P0226), or in Direct3D 12 a constant buffer each
 #ifdef T6_D3D12
 enum : uint32_t { MODEL_RECORD = 256 };
 #else

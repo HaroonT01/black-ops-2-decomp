@@ -2186,9 +2186,9 @@ t6sp_msstore	1405D2A20	function	RB_PCCopyImageGenMIPCmd	?RB_PCCopyImageGenMIPCmd
 t6mp_msstore	1407366F0	function	RB_CallExecuteRenderCommands	?RB_CallExecuteRenderCommands@@YAXXZ	gfx_d3d/rb_backend.cpp	semantic+differential	server RB_CallExecuteRenderCommands 00A5AB50: runs RB_CompositeSceneGroup, RB_UI3D_RenderToTexture, and 2D frameBuffer render commands when drawType & 0x12, then issues dx.fencePool[dx.nextFence] on dx.context	high
 t6zm_msstore	1407342A0	function	RB_CallExecuteRenderCommands	?RB_CallExecuteRenderCommands@@YAXXZ	gfx_d3d/rb_backend.cpp	structure	Store MP 1407366F0 (server 00A5AB50)	high
 t6sp_msstore	1405D7220	function	RB_CallExecuteRenderCommands	?RB_CallExecuteRenderCommands@@YAXXZ	gfx_d3d/rb_backend.cpp	structure	Store MP 1407366F0 (server 00A5AB50)	high
-t6mp_msstore	14073BBA0	function	Image_ReleaseStreamed	?Image_ReleaseStreamed@@YAXPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	semantic+differential	name made up (Store streamed image release in gfx_d3d/r_image.cpp): acquires stream spinlock, calls Image_ReleaseStreamedResources, rebinds fallback white/black/identityNormalMap SRV when unstreamed, and subtracts cardMemory from store_totalExternalBytes	high
-t6zm_msstore	1407396D0	function	Image_ReleaseStreamed	?Image_ReleaseStreamed@@YAXPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14073BBA0	high
-t6sp_msstore	1405DEC90	function	Image_ReleaseStreamed	?Image_ReleaseStreamed@@YAXPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14073BBA0	high
+t6mp_msstore	14073BBA0	function	R_DelayLoadImage	?R_DelayLoadImage@@YAXPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	semantic+differential	server R_DelayLoadImage: the function the zone loader gives DB_EnumXAssets for every image once a level is in (Store MP 140215190). Under the stream lock it reads the image from its ipak (Image_LoadStreamed), shares the white, black or flat normal map when that fails, and adds the size to store_totalExternalBytes	high
+t6zm_msstore	1407396D0	function	R_DelayLoadImage	?R_DelayLoadImage@@YAXPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14073BBA0	high
+t6sp_msstore	1405DEC90	function	R_DelayLoadImage	?R_DelayLoadImage@@YAXPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14073BBA0	high
 t6mp_msstore	14073CC00	function	R_GetBackBufferData	?R_GetBackBufferData@@YA_NHHHHHPEAE@Z	gfx_d3d/r_screenshot.cpp	semantic+differential	server R_GetBackBufferData 00A641A0: retrieves swapChain buffer 0, resolves MSAA if SampleDesc.Count > 1, copies to a CPU-readable staging texture, and swizzles BGRA/RGBA rows into 3-byte RGB buffer	high
 t6zm_msstore	14073A730	function	R_GetBackBufferData	?R_GetBackBufferData@@YA_NHHHHHPEAE@Z	gfx_d3d/r_screenshot.cpp	structure	Store MP 14073CC00 (server 00A641A0)	high
 t6sp_msstore	1405DDE90	function	R_GetBackBufferData	?R_GetBackBufferData@@YA_NHHHHHPEAE@Z	gfx_d3d/r_screenshot.cpp	structure	Store MP 14073CC00 (server 00A641A0)	high
@@ -2251,9 +2251,9 @@ t6sp_msstore	1403FBFE0	function	Dvar_SetFloatFromSource	?Dvar_SetFloatFromSource
 t6mp_msstore	14046AA10	function	Dvar_StringToColor	?Dvar_StringToColor@@YAXPEBDPEAE@Z	universal/dvar.cpp	callee	server Dvar_StringToColor 00791840: called by inlined Dvar_GetUnpackedColor in R_SetAndClearSceneTarget and RB_CompositeSceneGroup	high
 t6zm_msstore	14046B700	function	Dvar_StringToColor	?Dvar_StringToColor@@YAXPEBDPEAE@Z	universal/dvar.cpp	structure	Store MP 14046AA10	high
 t6sp_msstore	1403FA170	function	Dvar_StringToColor	?Dvar_StringToColor@@YAXPEBDPEAE@Z	universal/dvar.cpp	structure	Store MP 14046AA10	high
-t6mp_msstore	14076F1D0	function	Image_ReleaseStreamedResources	?Image_ReleaseStreamedResources@@YA_NPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	callee	name made up (called by Image_ReleaseStreamed 14073BBA0 under s_streamLock): releases streamed mip levels/SRVs for an image	high
-t6zm_msstore	14076CD10	function	Image_ReleaseStreamedResources	?Image_ReleaseStreamedResources@@YA_NPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14076F1D0	high
-t6sp_msstore	14061B790	function	Image_ReleaseStreamedResources	?Image_ReleaseStreamedResources@@YA_NPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14076F1D0	high
+t6mp_msstore	14076F1D0	function	Image_LoadStreamed	?Image_LoadStreamed@@YA_NPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	callee	name made up (called by R_DelayLoadImage 14073BBA0 under s_streamLock; the server calls Image_LoadFromFile there): reads the image from its ipak and makes its texture	high
+t6zm_msstore	14076CD10	function	Image_LoadStreamed	?Image_LoadStreamed@@YA_NPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14076F1D0	high
+t6sp_msstore	14061B790	function	Image_LoadStreamed	?Image_LoadStreamed@@YA_NPEAUGfxImage@@@Z	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14076F1D0	high
 t6mp_msstore	140735910	function	RB_BeginFrame	?RB_BeginFrame@@YAXPEBX@Z	gfx_d3d/rb_backend.cpp	callee	server RB_BeginFrame 00A5A2F0: called by RB_RenderThreadFrame	high
 t6zm_msstore	1407334C0	function	RB_BeginFrame	?RB_BeginFrame@@YAXPEBX@Z	gfx_d3d/rb_backend.cpp	structure	Store MP 140735910 (server 00A5A2F0)	high
 t6sp_msstore	1405D6810	function	RB_BeginFrame	?RB_BeginFrame@@YAXPEBX@Z	gfx_d3d/rb_backend.cpp	structure	Store MP 140735910 (server 00A5A2F0)	high
@@ -2368,10 +2368,10 @@ t6sp_msstore	1429EE528	data	g_ui3dStatus	?g_ui3dStatus@@3UUi3dStatus@@A	gfx_d3d/
 t6mp_msstore	1427F1D66	data	s_gammaNeedUpdate	?s_gammaNeedUpdate@@3_NA	gfx_d3d/rb_backend.cpp	caller	name made up (Store gamma update flag in gfx_d3d/rb_backend.cpp): checked and cleared in RB_RenderThreadFrame	high
 t6zm_msstore	1427EFDE6	data	s_gammaNeedUpdate	?s_gammaNeedUpdate@@3_NA	gfx_d3d/rb_backend.cpp	structure	name made up: Store MP 1427F1D66	high
 t6sp_msstore	1423C8766	data	s_gammaNeedUpdate	?s_gammaNeedUpdate@@3_NA	gfx_d3d/rb_backend.cpp	structure	name made up: Store MP 1427F1D66	high
-t6mp_msstore	14444EA28	data	s_streamLock	?s_streamLock@@3HC	gfx_d3d/r_image.cpp	caller	name made up (stream spinlock state in gfx_d3d/r_image.cpp): polled by Image_ReleaseStreamed	high
+t6mp_msstore	14444EA28	data	s_streamLock	?s_streamLock@@3HC	gfx_d3d/r_image.cpp	caller	name made up (stream spinlock state in gfx_d3d/r_image.cpp): polled by R_DelayLoadImage	high
 t6zm_msstore	14444CAA8	data	s_streamLock	?s_streamLock@@3HC	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14444EA28	high
 t6sp_msstore	144085B68	data	s_streamLock	?s_streamLock@@3HC	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14444EA28	high
-t6mp_msstore	14444EA2C	data	s_streamLockCount	?s_streamLockCount@@3HC	gfx_d3d/r_image.cpp	caller	name made up (stream reader lock count in gfx_d3d/r_image.cpp): atomically incremented/decremented by Image_ReleaseStreamed	high
+t6mp_msstore	14444EA2C	data	s_streamLockCount	?s_streamLockCount@@3HC	gfx_d3d/r_image.cpp	caller	name made up (stream reader lock count in gfx_d3d/r_image.cpp): atomically incremented/decremented by R_DelayLoadImage	high
 t6zm_msstore	14444CAAC	data	s_streamLockCount	?s_streamLockCount@@3HC	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14444EA2C	high
 t6sp_msstore	144085B6C	data	s_streamLockCount	?s_streamLockCount@@3HC	gfx_d3d/r_image.cpp	structure	name made up: Store MP 14444EA2C	high
 t6mp_msstore	14091E250	data	s_drawListNames	?s_drawListNames@@3PAPEBDA	gfx_d3d/r_workercmds.cpp	caller	name made up (29-entry draw list name table in gfx_d3d/r_workercmds.cpp): read by r_draw_lit_static_modelCallback	high
@@ -2413,13 +2413,13 @@ t6zm_msstore	142C3C7E8	data	store_dynamicVertexBufferPool	store_dynamicVertexBuf
 t6sp_msstore	1427CF058	data	store_dynamicVertexBufferPool	store_dynamicVertexBufferPool	gfx_d3d/r_init.cpp	structure	name made up: Store MP 142C3E768	high
 t6mp_msstore	1441FC3CA	data	store_disableVidRestart	store_disableVidRestart	gfx_d3d/r_init.cpp	caller	name made up (Store flag suppressing dx.vidRestart): read by R_CheckVidRestartDvars	high
 t6zm_msstore	1441FA44A	data	store_disableVidRestart	store_disableVidRestart	gfx_d3d/r_init.cpp	structure	name made up: Store MP 1441FC3CA	high
-t6mp_msstore	142838208	data	store_whiteImage	store_whiteImage	gfx_d3d/r_state.cpp	caller	name made up (server rgp.whiteImage): read by RB_UI3D_RenderToTexture, RB_CallExecuteRenderCommands, Image_ReleaseStreamed, R_ForceDefaultSamplers	high
+t6mp_msstore	142838208	data	store_whiteImage	store_whiteImage	gfx_d3d/r_state.cpp	caller	name made up (server rgp.whiteImage): read by RB_UI3D_RenderToTexture, RB_CallExecuteRenderCommands, R_DelayLoadImage, R_ForceDefaultSamplers	high
 t6zm_msstore	142836288	data	store_whiteImage	store_whiteImage	gfx_d3d/r_state.cpp	structure	name made up: Store MP 142838208	high
 t6sp_msstore	142381008	data	store_whiteImage	store_whiteImage	gfx_d3d/r_state.cpp	structure	name made up: Store MP 142838208	high
-t6mp_msstore	142838210	data	store_blackImage	store_blackImage	gfx_d3d/r_image.cpp	caller	name made up (server rgp.blackImage): read by Image_ReleaseStreamed	high
+t6mp_msstore	142838210	data	store_blackImage	store_blackImage	gfx_d3d/r_image.cpp	caller	name made up (server rgp.blackImage): read by R_DelayLoadImage	high
 t6zm_msstore	142836290	data	store_blackImage	store_blackImage	gfx_d3d/r_image.cpp	structure	name made up: Store MP 142838210	high
 t6sp_msstore	142381010	data	store_blackImage	store_blackImage	gfx_d3d/r_image.cpp	structure	name made up: Store MP 142838210	high
-t6mp_msstore	142838230	data	store_identityNormalMapImage	store_identityNormalMapImage	gfx_d3d/r_image.cpp	caller	name made up (server rgp.identityNormalMapImage): read by Image_ReleaseStreamed	high
+t6mp_msstore	142838230	data	store_identityNormalMapImage	store_identityNormalMapImage	gfx_d3d/r_image.cpp	caller	name made up (server rgp.identityNormalMapImage): read by R_DelayLoadImage	high
 t6zm_msstore	1428362B0	data	store_identityNormalMapImage	store_identityNormalMapImage	gfx_d3d/r_image.cpp	structure	name made up: Store MP 142838230	high
 t6sp_msstore	142381030	data	store_identityNormalMapImage	store_identityNormalMapImage	gfx_d3d/r_image.cpp	structure	name made up: Store MP 142838230	high
 t6mp_msstore	142838250	data	store_ui3dArrowImage	store_ui3dArrowImage	gfx_d3d/r_ui3d.cpp	caller	name made up (rgp UI3D fallback image at rgp + 0x50): read by RB_UI3D_RenderToTexture and RB_CallExecuteRenderCommands	high
@@ -21066,6 +21066,34 @@ t6zm_msstore	14040A7A0	function	UI_GetMapLevelshot	?UI_GetMapLevelshot@@YAPEAUMa
 t6mp_msstore	14043A6D0	function	Int_Parse	?Int_Parse@@YAHPEAPEBDPEAH@Z	ui/ui_utils.cpp	callee	CoDMP_X360 8268E380. Com_ParseOnLine followed by atoi and an integer store. The menu script interpreter calls it at MP 1403FE72A.	high
 t6zm_msstore	14043BA80	function	Int_Parse	?Int_Parse@@YAHPEAPEBDPEAH@Z	ui/ui_utils.cpp	callee	CoDMP_X360 8268E380. Com_ParseOnLine followed by atoi and an integer store. The menu script interpreter calls it at MP 1403FE72A.	high
 t6sp_msstore	1403CDCD0	function	Int_Parse	?Int_Parse@@YAHPEAPEBDPEAH@Z	ui/ui_utils.cpp	callee	CoDMP_X360 8268E380. Com_ParseOnLine followed by atoi and an integer store. The menu script interpreter calls it at MP 1403FE72A.	high
+t6mp_msstore	1427E7130	data	store_r_tension_enable	store_r_tension_enable	gfx_d3d/r_dvars.cpp	string	the dvar r_tension_enable, registered in r_dvars and read by R_SkinXSurfaceWeight 140778030	high
+t6mp_msstore	140778030	function	Store_SkinXSurfaceWeight	Store_SkinXSurfaceWeight	gfx_d3d/r_model_skin.cpp	callee	server R_SkinXSurfaceWeight 00AAB460: called by R_SkinXModelCmd 140778FB0 for a surface with flag 0x80; the four weight groups in order, then R_Tension	high
+t6mp_msstore	140778230	function	Store_SkinXSurfaceRigid	Store_SkinXSurfaceRigid	gfx_d3d/r_model_skin.cpp	callee	server R_SkinXSurfaceRigid 00AA9650: called by R_SkinXModelCmd 140778FB0 for a surface without flag 0x80; a bone for each vertex list	high
+t6zm_msstore	140775B70	function	Store_SkinXSurfaceWeight	Store_SkinXSurfaceWeight	gfx_d3d/r_model_skin.cpp	callee	server R_SkinXSurfaceWeight 00AAB460: called by R_SkinXModelCmd 140776AF0 for a surface with flag 0x80; the four weight groups in order, then R_Tension	high
+t6zm_msstore	140775D70	function	Store_SkinXSurfaceRigid	Store_SkinXSurfaceRigid	gfx_d3d/r_model_skin.cpp	callee	server R_SkinXSurfaceRigid 00AA9650: called by R_SkinXModelCmd 140776AF0 for a surface without flag 0x80; a bone for each vertex list	high
+t6sp_msstore	14061DC90	function	Store_SkinXSurfaceWeight	Store_SkinXSurfaceWeight	gfx_d3d/r_model_skin.cpp	callee	server R_SkinXSurfaceWeight 00AAB460: called by R_SkinXModelCmd 14061EC10 for a surface with flag 0x80; the four weight groups in order, then R_Tension	high
+t6sp_msstore	14061DE90	function	Store_SkinXSurfaceRigid	Store_SkinXSurfaceRigid	gfx_d3d/r_model_skin.cpp	callee	server R_SkinXSurfaceRigid 00AA9650: called by R_SkinXModelCmd 14061EC10 for a surface without flag 0x80; a bone for each vertex list	high
+t6mp_msstore	14266D4B0	data	store_r_lockPvsInCode	store_r_lockPvsInCode	gfx_d3d/r_dvars.cpp	caller	server r_lockPvsInCode: R_UpdateLodParms takes the locked view's origin when it is set	high
+t6mp_msstore	1443C98E0	data	store_lockPvsOrigin	store_lockPvsOrigin	gfx_d3d/r_scene.cpp	caller	name made up: server lockPvsViewParms.origin, read by R_UpdateLodParms	high
+t6zm_msstore	1443C7960	data	store_lockPvsOrigin	store_lockPvsOrigin	gfx_d3d/r_scene.cpp	caller	name made up: server lockPvsViewParms.origin, read by R_UpdateLodParms	high
+t6sp_msstore	144067B90	data	store_lockPvsOrigin	store_lockPvsOrigin	gfx_d3d/r_scene.cpp	caller	name made up: server lockPvsViewParms.origin, read by R_UpdateLodParms	high
+t6mp_msstore	1427E6E40	data	store_r_lodBiasRigid	store_r_lodBiasRigid	gfx_d3d/r_dvars.cpp	caller	the dvar r_lodBiasRigid, read by R_UpdateLodParms	high
+t6mp_msstore	1427E7258	data	store_r_lodScaleRigid	store_r_lodScaleRigid	gfx_d3d/r_dvars.cpp	caller	the dvar r_lodScaleRigid, read by R_UpdateLodParms	high
+t6mp_msstore	1427E6D98	data	store_r_lodBiasSkinned	store_r_lodBiasSkinned	gfx_d3d/r_dvars.cpp	caller	the dvar r_lodBiasSkinned, read by R_UpdateLodParms	high
+t6mp_msstore	1427E6D10	data	store_r_lodScaleSkinned	store_r_lodScaleSkinned	gfx_d3d/r_dvars.cpp	caller	the dvar r_lodScaleSkinned, read by R_UpdateLodParms	high
+t6mp_msstore	14070D670	function	Store_UpdateLodParms	Store_UpdateLodParms	gfx_d3d/r_scene.cpp	callee	server R_UpdateLodParms 00A1DE30: the same steps, with the view's field of view over 1/2.118673 as the scale	high
+t6zm_msstore	14070B220	function	Store_UpdateLodParms	Store_UpdateLodParms	gfx_d3d/r_scene.cpp	callee	server R_UpdateLodParms 00A1DE30: the same steps, with the view's field of view over 1/2.118673 as the scale	high
+t6sp_msstore	1405AB8B0	function	Store_UpdateLodParms	Store_UpdateLodParms	gfx_d3d/r_scene.cpp	callee	server R_UpdateLodParms 00A1DE30: the same steps, with the view's field of view over 1/2.118673 as the scale	high
+t6mp_msstore	1427E6E68	data	store_r_picmip	store_r_picmip	gfx_d3d/r_dvars.cpp	caller	the dvar r_picmip, read or set by Store_SetPicmip (14073C0F0)	high
+t6mp_msstore	1427E7058	data	store_r_picmip_bump	store_r_picmip_bump	gfx_d3d/r_dvars.cpp	caller	the dvar r_picmip_bump, read or set by Store_SetPicmip (14073C0F0)	high
+t6mp_msstore	1427E6EF0	data	store_r_picmip_spec	store_r_picmip_spec	gfx_d3d/r_dvars.cpp	caller	the dvar r_picmip_spec, read or set by Store_SetPicmip (14073C0F0)	high
+t6mp_msstore	1427E7108	data	store_r_picmip_manual	store_r_picmip_manual	gfx_d3d/r_dvars.cpp	caller	the dvar r_picmip_manual, read or set by Store_SetPicmip (14073C0F0)	high
+t6mp_msstore	14073C0F0	function	Store_SetPicmip	Store_SetPicmip	gfx_d3d/r_image.cpp	caller	name made up: sets store_imagePicmip, Bump and Spec from the r_picmip dvars when r_picmip_manual is on, or by the memory of the PC and of the graphics card, which it asks DirectDraw 7 for	high
+t6zm_msstore	140739C20	function	Store_SetPicmip	Store_SetPicmip	gfx_d3d/r_image.cpp	caller	name made up: sets store_imagePicmip, Bump and Spec from the r_picmip dvars when r_picmip_manual is on, or by the memory of the PC and of the graphics card, which it asks DirectDraw 7 for	high
+t6sp_msstore	1405DF1E0	function	Store_SetPicmip	Store_SetPicmip	gfx_d3d/r_image.cpp	caller	name made up: sets store_imagePicmip, Bump and Spec from the r_picmip dvars when r_picmip_manual is on, or by the memory of the PC and of the graphics card, which it asks DirectDraw 7 for	high
+t6mp_msstore	1421E2478	data	store_sys_sysMB	store_sys_sysMB	win32/win_main.cpp	caller	the dvar sys_sysMB (Sys_FindInfo's memory size in MB), read by Store_SetPicmip	high
+t6zm_msstore	1421E04F8	data	store_sys_sysMB	store_sys_sysMB	win32/win_main.cpp	caller	the dvar sys_sysMB (Sys_FindInfo's memory size in MB), read by Store_SetPicmip	high
+t6sp_msstore	141D53FB0	data	store_sys_sysMB	store_sys_sysMB	win32/win_main.cpp	caller	the dvar sys_sysMB (Sys_FindInfo's memory size in MB), read by Store_SetPicmip	high
 t6mp_msstore	140565AC0	function	SD_MixThread	?SD_MixThread@@YAXXZ	sound/sd_output_xa2.cpp	structure	name made up: the thread that mixes: while g_sd_threadRun, finishes stopped voices, and with fewer than 6 blocks flying mixes the 100 voices, the reverb and the master and submits 256 frames of 5.1 sound	high
 t6zm_msstore	140566E20	function	SD_MixThread	?SD_MixThread@@YAXXZ	sound/sd_output_xa2.cpp	caller	Store MP 140565AC0: the same place in the mixer's thread, which is the same code	high
 t6sp_msstore	1404EFBB0	function	SD_MixThread	?SD_MixThread@@YAXXZ	sound/sd_output_xa2.cpp	caller	Store MP 140565AC0: the same place in the mixer's thread, which is the same code	high

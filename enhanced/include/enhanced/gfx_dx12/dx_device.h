@@ -22,6 +22,12 @@ using ViewHandle = uint32_t;  // a descriptor: its heap in the top bits, its pla
 using AspectFlags = uint32_t;
 using Commands = ID3D12GraphicsCommandList *;
 using QueryPoolHandle = OcclusionPool *;
+struct TimestampPool
+{
+	ID3D12QueryHeap *heap;
+	ID3D12Resource *results;
+	const uint64_t *mapped;
+};
 using MemoryHandle = ID3D12Heap *;
 using DrawTopology = D3D12_PRIMITIVE_TOPOLOGY;
 constexpr DrawTopology TOPOLOGY_TRIANGLE_LIST = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, TOPOLOGY_TRIANGLE_STRIP = D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
@@ -253,6 +259,16 @@ void DestroyOcclusionPool(Device *device, QueryPoolHandle pool);
 void BeginOcclusion(Device *device, Commands commands, QueryPoolHandle pool, uint32_t slot);
 void EndOcclusion(Device *device, Commands commands, QueryPoolHandle pool, uint32_t slot);
 bool ReadOcclusion(const Device *device, QueryPoolHandle pool, uint32_t slot, uint64_t *samples);
+
+// The GPU's clock (vk_timing.h): places it is written to, and how long a tick of it is. False when it has none.
+bool CreateTimestampPool(Device *device, uint32_t count, TimestampPool *pool, double *millisecondsPerTick);
+void DestroyTimestampPool(Device *device, TimestampPool *pool);
+void ResetTimestamps(Device *device, TimestampPool *pool, uint32_t first, uint32_t count);
+// The clock once everything recorded before has finished.
+void WriteTimestamp(Device *device, Commands commands, TimestampPool *pool, uint32_t index);
+// After a frame's last one; then, once the frame has finished, what they are.
+void FinishTimestamps(Commands commands, TimestampPool *pool, uint32_t first, uint32_t count);
+bool ReadTimestamps(const Device *device, const TimestampPool *pool, uint32_t first, uint32_t count, uint64_t *ticks);
 
 inline bool SwapchainReady(const Device *device) { return device->swapchain.handle != nullptr; }
 

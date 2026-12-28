@@ -4437,7 +4437,7 @@ def b11_exec_render_cmds_setup(draw_type=2, has_comp=True, need_gamma=True, view
 
 S_STREAM_LOCK_VA = 0x14444EA28       # s_streamLock
 S_STREAM_LOCK_COUNT_VA = 0x14444EA2C  # s_streamLockCount
-B11_RELEASE_KEPT_CTL = IMAGE_OBJ + 0x100  # test control: what the Image_ReleaseStreamedResources fake returns
+B11_RELEASE_KEPT_CTL = IMAGE_OBJ + 0x100  # test control: what the Image_LoadStreamed fake returns
 B11_RELEASE_STR = IMAGE_OBJ + 0x110       # a string dvar value
 
 
@@ -4790,8 +4790,8 @@ CASES.extend([
                   for kw in ({"timer_started": False}, {"ignore_hw_gamma": "str0", "gamma_flag": True},
                              {"ignore_hw_gamma": "str1", "gamma_flag": True}, {"gamma_flag": True},
                              {"ignore_hw_gamma": "on", "gamma_flag": True})]},
-    {"name": "Image_ReleaseStreamed", "ret": "void", "builds": STORE, "imports": B11_RELEASE_IMPORTS,
-     "fakes": {"Image_ReleaseStreamedResources": lambda mu: bytes(mu.mem_read(B11_RELEASE_KEPT_CTL, 1))[0]},
+    {"name": "R_DelayLoadImage", "ret": "void", "builds": STORE, "imports": B11_RELEASE_IMPORTS,
+     "fakes": {"Image_LoadStreamed": lambda mu: bytes(mu.mem_read(B11_RELEASE_KEPT_CTL, 1))[0]},
      "inputs": [{"args": [IMAGE_OBJ], "setup": b11_release_streamed_setup(**kw)}
                 for kw in ({"delay": False}, {}, {"sem": 5}, {"sem": 8}, {"kept": True}, {"map_type": 2},
                            {"fallback": False}, {"dvar": "off"}, {"dvar": None}, {"dvar": "str1"},

@@ -181,6 +181,14 @@ streaming budgets.
   dynamic buffers and streamed textures straight into memory that is both device-local and CPU-visible, instead of
   copying through staging buffers.
 - **HDR:** done for every renderer (P0194, docs/hdr.md); to be judged on an HDR display.
+- **A renderer for today's graphics cards** (Vulkan and Direct3D 12; Direct3D 11 stays as it is):
+  - GPU time by part of the frame: done (P0222).
+  - Animated models bent by the GPU: done (P0223, docs/gpu-skinning.md).
+  - Models and props that keep their detail by their size on the screen: done (P0224, `r_lodDistance`).
+  - Shared geometry buffers and draw lists: done (P0226). Next: every texture and material value within a draw's reach.
+  - Textures sharp at a slant (16x anisotropic) and at full size: done (P0225).
+  - Next: fades between a model's versions, against what pop-in is left;
+    then the GPU choosing what to draw, in big batches; then the post effects in compute, overlapping the frame's other work.
 - **Optimisations** from profiling and the bug ledger's `performance` rows.
 
 ## Platform, services and external DLLs

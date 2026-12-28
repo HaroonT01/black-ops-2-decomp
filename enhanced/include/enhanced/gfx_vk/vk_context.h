@@ -47,19 +47,26 @@ struct PassFormats
 	VkSampleCountFlagBits samples;
 };
 
+// Draws that differ only in their geometry's place and their models, not yet recorded: consecutive ones become one
+// indirect draw (P0226). Anything else recorded first flushes them (CurrentCommands).
+enum : uint32_t { PENDING_DRAWS = 128, INDIRECT_MINIMUM = 4 };
+
 struct CommandContext
 {
 	Device *device;
 	Resources *resources;
 	ContextKind kind;
 	VkDeviceSize ringSize;       // the first ring buffer's size
-	VkDeviceSize alignment;      // minUniformBufferOffsetAlignment
+	VkDeviceSize alignment;      // of what is taken from a ring: a uniform or a storage buffer's
 	VkCommandPool pools[FRAME_SLOTS];
 	VkCommandBuffer commands[FRAME_SLOTS];
 	ConstantRing rings[FRAME_SLOTS];
 	uint32_t slot;               // the slot being recorded
 	uint32_t epoch;              // recordings begun: what was allocated from the ring in an earlier one may be gone
 	bool recording;
+	uint32_t pendingCount;
+	VkDrawIndexedIndirectCommand pending[PENDING_DRAWS];
+	uint32_t indirectDraws;      // indirect draws recorded (for tests and statistics)
 };
 
 // A context with its pools and first ring buffers (`ringSize` 0 picks 4 MiB).
@@ -78,8 +85,15 @@ inline const VkCommandBuffer *ContextCommands(const CommandContext *context, uin
 	*count = 1;
 	return &context->commands[context->slot];
 }
-// The command buffer being recorded.
-inline VkCommandBuffer CurrentCommands(const CommandContext *context) { return context->commands[context->slot]; }
+// The pending draws recorded.
+void FlushDraws(CommandContext *context);
+// The command buffer being recorded, with the draws that came before recorded in it.
+inline VkCommandBuffer CurrentCommands(CommandContext *context)
+{
+	if (context->pendingCount != 0)
+		FlushDraws(context);
+	return context->commands[context->slot];
+}
 
 // `size` bytes of constant memory for this frame: where to write them, and the buffer and offset to bind.
 struct Constants
