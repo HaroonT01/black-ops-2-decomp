@@ -29,6 +29,7 @@ void RB_CallExecuteRenderCommands()
 {
     GfxBackEndData *data=backEndData;
     if((data->drawType&0x12u)!=0){
+        gfx::RendererPart(gfx::g_renderer,gfx::GPU_PART_HUD);
         if(data->viewInfoCount!=0&&gfxDrawMethod.drawScene!=0){
             RB_CompositeSceneGroup();
             data=backEndData;

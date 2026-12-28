@@ -61,7 +61,7 @@ def main():
                     ROOT / "enhanced" / "gfx_vk" / "dxbc_spirv.cpp", ROOT / "enhanced" / "gfx_vk" / "vk_buffer.cpp",
                     ROOT / "enhanced" / "gfx_vk" / "vk_renderer.cpp",
                     ROOT / "enhanced" / "gfx_vk" / "vk_target.cpp",
-                    ROOT / "enhanced" / "gfx_vk" / "vk_query.cpp",
+                    ROOT / "enhanced" / "gfx_vk" / "vk_query.cpp", ROOT / "enhanced" / "gfx_vk" / "vk_timing.cpp",
                     ROOT / "enhanced" / "gfx_vk" / "vk_pass.cpp",
                     ROOT / "enhanced" / "gfx_vk" / "vk_draw.cpp", ROOT / "enhanced" / "gfx_vk" / "vk_bindings.cpp",
                     ROOT / "enhanced" / "gfx_vk" / "vk_state.cpp",

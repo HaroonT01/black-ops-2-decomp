@@ -170,11 +170,20 @@ static void Vk_BeginSceneLatch(const GfxBackEndData *data,const GfxViewInfo *vie
     LeaveCriticalSection(&s_criticalSectionDxDevice);
 }
 
+// P0222: what follows is this part of the frame, for the GPU's times
+static void Vk_Part(gfx::GpuPart part)
+{
+    EnterCriticalSection(&s_criticalSectionDxDevice);
+    gfx::RendererPart(gfx::g_renderer,part);
+    LeaveCriticalSection(&s_criticalSectionDxDevice);
+}
+
 // 140718370, Vulkan.
 void RB_StandardDrawCommands(GfxViewInfo *viewInfo)
 {
     const bool isExtraCamera=viewInfo->isExtraCamera;
     GfxBackEndData *const data=backEndData;
+    Vk_Part(gfx::GPU_PART_OTHER);
     if(!isExtraCamera){
         EnterCriticalSection(&s_criticalSectionDxDevice);
         RB_UI3D_RenderToTexture(viewInfo->cmds,&viewInfo->rbUI3D,viewInfo->input);
@@ -183,6 +192,7 @@ void RB_StandardDrawCommands(GfxViewInfo *viewInfo)
     }
     const int isRenderingFullScreen=viewInfo->isRenderingFullScreen;
     const GfxViewport savedViewport=viewInfo->sceneViewport;
+    Vk_Part(gfx::GPU_PART_SHADOWS);
     if(viewInfo->dynamicShadowType==1){
         // RB_SunShadowMaps
         if(data->shadowableLightHasShadowMap[store_world->sunPrimaryLightIndex]){
@@ -220,6 +230,7 @@ void RB_StandardDrawCommands(GfxViewInfo *viewInfo)
             LeaveCriticalSection(&s_criticalSectionDxDevice);
         }
     }
+    Vk_Part(gfx::GPU_PART_DEPTH);
     if(!isExtraCamera)
         Vk_BeginSceneLatch(data,viewInfo);
     R_SetAndClearSceneTarget(viewInfo);
@@ -242,6 +253,7 @@ void RB_StandardDrawCommands(GfxViewInfo *viewInfo)
         }
         LeaveCriticalSection(&s_criticalSectionDxDevice);
     }
+    Vk_Part(gfx::GPU_PART_OPAQUE);
     RB_DrawLitCommandBuffer(data,viewInfo,0,1,R_DrawLitBsp,0,"LIT_BSP",0,0);
     RB_DrawLitCommandBuffer(data,viewInfo,1,1,R_DrawLitStaticModel,1,"LIT_STATIC_MODEL",1,0);
     RB_DrawLitCommandBuffer(data,viewInfo,2,1,R_DrawLit,2,"LIT",2,0);
@@ -251,6 +263,7 @@ void RB_StandardDrawCommands(GfxViewInfo *viewInfo)
     RB_DrawMiscCommandBuffer(data,viewInfo,0x14,R_DrawEmissiveOpaque,"EMISSIVE_OPAQUE",0x11,0);
     RB_DrawMiscCommandBuffer(data,viewInfo,0x13,R_DrawLitQuasiOpaque,"LIT_QUASI_OPAQUE",0x10,0);
     if(!isExtraCamera){
+        Vk_Part(gfx::GPU_PART_OCCLUSION);
         // RB_ResolveScene: the opaque scene, its depth, and SSAO
         EnterCriticalSection(&s_criticalSectionDxDevice);
         if(viewInfo->needResolveOpaque){
@@ -265,6 +278,7 @@ void RB_StandardDrawCommands(GfxViewInfo *viewInfo)
         RB_SSAO(viewInfo);
         LeaveCriticalSection(&s_criticalSectionDxDevice);
     }
+    Vk_Part(gfx::GPU_PART_OPAQUE);
     int postResolveCount=RB_DrawLitCommandBuffer(data,viewInfo,3,1,R_DrawLitBsp,3,"LIT_BSP_POST_RESOLVE",3,0);
     postResolveCount+=RB_DrawLitCommandBuffer(data,viewInfo,4,1,R_DrawLitStaticModel,4,"LIT_STATIC_MODEL_POST_RESOLVE",4,0);
     postResolveCount+=RB_DrawLitCommandBuffer(data,viewInfo,5,1,R_DrawLit,5,"LIT_POST_RESOLVE",5,0);
@@ -281,6 +295,7 @@ void RB_StandardDrawCommands(GfxViewInfo *viewInfo)
         R_ShutdownCmdBufState(&gfxCmdBufState);
         LeaveCriticalSection(&s_criticalSectionDxDevice);
     }
+    Vk_Part(gfx::GPU_PART_TRANSPARENT);
     RB_DrawMiscCommandBuffer(data,viewInfo,0x11,R_DrawTrans,"TRANS",0xe,0);
     EnterCriticalSection(&s_criticalSectionDxDevice);
     R_InitCmdBufSourceState(&gfxCmdBufSourceState,viewInfo->input,0);
@@ -372,6 +387,7 @@ void RB_StandardDrawCommands(GfxViewInfo *viewInfo)
     R_ShutdownCmdBufState(context.state);
     LeaveCriticalSection(&s_criticalSectionDxDevice);
     if(!isExtraCamera){
+        Vk_Part(gfx::GPU_PART_POST);
         EnterCriticalSection(&s_criticalSectionDxDevice);
         RB_BloomLDR(viewInfo);
         LeaveCriticalSection(&s_criticalSectionDxDevice);

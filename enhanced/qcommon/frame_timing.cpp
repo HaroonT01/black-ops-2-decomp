@@ -21,6 +21,7 @@
 #include <windows.h>
 #ifdef T6_EXPLICIT
 #include "enhanced/gfx_vk/vk_pass.h"
+#include "enhanced/gfx_vk/vk_timing.h"
 #endif
 
 static const dvar_t *r_renderOverlap;
@@ -66,6 +67,26 @@ void FrameTiming_SubmitDrawStats(const gfx::DrawStats &stats)
 	                           stats.dynamicWrites, stats.vertexBinds, stats.indexBinds, stats.modelBatches, stats.batchedModels};
 	for (unsigned i = 0; i < 9; ++i)
 		__atomic_fetch_add(&s_drawCounts[i], values[i], __ATOMIC_RELAXED);
+}
+#endif
+
+#ifdef T6_EXPLICIT
+// P0222: the frames' microseconds on the graphics card (the render thread adds, the log line takes)
+static const char *const s_gpuPartNames[gfx::GPU_PARTS] = {"other", "shadows", "depth", "opaque", "occlusion", "transparent", "post", "hud"};
+static unsigned s_gpuParts[gfx::GPU_PARTS], s_gpuDraws[gfx::GPU_PARTS], s_gpuWhole, s_gpuMost, s_gpuFrames;
+
+void FrameTiming_GpuTimes(const float *parts, const unsigned *draws, float whole)
+{
+	for (int i = 0; i < gfx::GPU_PARTS; ++i)
+	{
+		__atomic_fetch_add(&s_gpuParts[i], (unsigned)(parts[i] * 1000.0f), __ATOMIC_RELAXED);
+		__atomic_fetch_add(&s_gpuDraws[i], draws[i], __ATOMIC_RELAXED);
+	}
+	const unsigned time = (unsigned)(whole * 1000.0f);
+	__atomic_fetch_add(&s_gpuWhole, time, __ATOMIC_RELAXED);
+	if (time > __atomic_load_n(&s_gpuMost, __ATOMIC_RELAXED))
+		__atomic_store_n(&s_gpuMost, time, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&s_gpuFrames, 1, __ATOMIC_RELAXED);
 }
 #endif
 
@@ -365,6 +386,31 @@ static void FrameTiming_WriteLine(long long now)
 		line.Add(s_drawLabels[i]);
 		line.Add(" ");
 		line.AddNumber(frames ? count * 100 / frames : 0);
+	}
+#endif
+#ifdef T6_EXPLICIT
+	const unsigned gpuFrames = __atomic_exchange_n(&s_gpuFrames, 0, __ATOMIC_RELAXED);
+	const unsigned whole = __atomic_exchange_n(&s_gpuWhole, 0, __ATOMIC_RELAXED), most = __atomic_exchange_n(&s_gpuMost, 0, __ATOMIC_RELAXED);
+	if (gpuFrames)
+	{
+		line.Add(" | gpu ");
+		line.AddNumber(whole / 10 / gpuFrames);
+		line.Add(" (max ");
+		line.AddNumber(most / 10);
+		line.Add(")");
+	}
+	for (int i = 0; i < gfx::GPU_PARTS; ++i)
+	{
+		const unsigned time = __atomic_exchange_n(&s_gpuParts[i], 0, __ATOMIC_RELAXED);
+		const unsigned draws = __atomic_exchange_n(&s_gpuDraws[i], 0, __ATOMIC_RELAXED);
+		if (!gpuFrames)
+			continue;
+		line.Add(" ");
+		line.Add(s_gpuPartNames[i]);
+		line.Add(" ");
+		line.AddNumber(time / 10 / gpuFrames);
+		line.Add(" in ");
+		line.AddNumber((long long)draws * 100 / gpuFrames);
 	}
 #endif
 	s_intervals.Finish(&line);

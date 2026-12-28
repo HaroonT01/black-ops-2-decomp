@@ -26,6 +26,10 @@ using ViewHandle = VkImageView;
 using AspectFlags = VkImageAspectFlags;
 using Commands = VkCommandBuffer;
 using QueryPoolHandle = VkQueryPool;
+struct TimestampPool
+{
+	VkQueryPool handle;
+};
 using MemoryHandle = VkDeviceMemory;
 using DrawTopology = VkPrimitiveTopology;
 constexpr DrawTopology TOPOLOGY_TRIANGLE_LIST = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, TOPOLOGY_TRIANGLE_STRIP = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
@@ -137,7 +141,8 @@ constexpr AspectFlags ASPECT_COLOR = VK_IMAGE_ASPECT_COLOR_BIT, ASPECT_DEPTH = V
 	X(ResetQueryPool) \
 	X(CmdBeginQuery) \
 	X(CmdEndQuery) \
-	X(GetQueryPoolResults)
+	X(GetQueryPoolResults) \
+	X(CmdWriteTimestamp2)
 
 // vkGetPhysicalDeviceSurfacePresentModes2EXT and the two calls that take and give back the display: declared in the
 // Windows-only header, written out here so this header stays the same everywhere.
@@ -324,6 +329,16 @@ void BeginOcclusion(Device *device, Commands commands, QueryPoolHandle pool, uin
 void EndOcclusion(Device *device, Commands commands, QueryPoolHandle pool, uint32_t slot);
 // The samples counted by the slot's last begin and end, once their frame has finished.
 bool ReadOcclusion(const Device *device, QueryPoolHandle pool, uint32_t slot, uint64_t *samples);
+
+// The GPU's clock (vk_timing.h): places it is written to, and how long a tick of it is. False when it has none.
+bool CreateTimestampPool(Device *device, uint32_t count, TimestampPool *pool, double *millisecondsPerTick);
+void DestroyTimestampPool(Device *device, TimestampPool *pool);
+void ResetTimestamps(Device *device, TimestampPool *pool, uint32_t first, uint32_t count);
+// The clock once everything recorded before has finished.
+void WriteTimestamp(Device *device, Commands commands, TimestampPool *pool, uint32_t index);
+// After a frame's last one; then, once the frame has finished, what they are.
+void FinishTimestamps(Commands commands, TimestampPool *pool, uint32_t first, uint32_t count);
+bool ReadTimestamps(const Device *device, const TimestampPool *pool, uint32_t first, uint32_t count, uint64_t *ticks);
 
 // Whether there is a swapchain to draw into.
 inline bool SwapchainReady(const Device *device) { return device->swapchain.handle != VK_NULL_HANDLE; }

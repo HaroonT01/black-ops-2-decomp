@@ -33,6 +33,8 @@ void FrameTiming_EndFrame();
 #ifdef T6_EXPLICIT
 namespace gfx { struct DrawStats; }
 void FrameTiming_SubmitDrawStats(const gfx::DrawStats &stats);
+// A finished frame's time on the graphics card, by part (gfx_vk/vk_timing.h, P0222), in milliseconds, and each part's draws.
+void FrameTiming_GpuTimes(const float *parts, const unsigned *draws, float whole);
 #endif
 
 // Workers may overlap. These are sums of elapsed time across calls, including work outside loading screens.

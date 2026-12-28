@@ -957,6 +957,49 @@ bool ReadOcclusion(const Device *device, VkQueryPool pool, uint32_t slot, uint64
 	                                      VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
 }
 
+bool CreateTimestampPool(Device *device, uint32_t count, TimestampPool *pool, double *millisecondsPerTick)
+{
+	pool->handle = VK_NULL_HANDLE;
+	VkQueueFamilyProperties families[16];
+	uint32_t familyCount = 16;
+	device->vki.GetPhysicalDeviceQueueFamilyProperties(device->physical, &familyCount, families);
+	if (device->queueFamily >= familyCount || families[device->queueFamily].timestampValidBits == 0)
+		return false;
+	VkQueryPoolCreateInfo info = {};
+	info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+	info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+	info.queryCount = count;
+	*millisecondsPerTick = device->properties.limits.timestampPeriod / 1e6;
+	return device->vk.CreateQueryPool(device->handle, &info, nullptr, &pool->handle) == VK_SUCCESS;
+}
+
+void DestroyTimestampPool(Device *device, TimestampPool *pool)
+{
+	device->vk.DestroyQueryPool(device->handle, pool->handle, nullptr);
+	pool->handle = VK_NULL_HANDLE;
+}
+
+void ResetTimestamps(Device *device, TimestampPool *pool, uint32_t first, uint32_t count)
+{
+	device->vk.ResetQueryPool(device->handle, pool->handle, first, count);
+}
+
+void WriteTimestamp(Device *device, VkCommandBuffer commands, TimestampPool *pool, uint32_t index)
+{
+	device->vk.CmdWriteTimestamp2(commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool->handle, index);
+}
+
+void FinishTimestamps(VkCommandBuffer, TimestampPool *, uint32_t, uint32_t)
+{
+	// (the pool itself is read)
+}
+
+bool ReadTimestamps(const Device *device, const TimestampPool *pool, uint32_t first, uint32_t count, uint64_t *ticks)
+{
+	return device->vk.GetQueryPoolResults(device->handle, pool->handle, first, count, count * sizeof(*ticks), ticks,
+	                                      sizeof(*ticks), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+}
+
 bool MakeMemoryBlock(Device *device, uint32_t type, VkDeviceSize size, VkDeviceMemory *memory, void **mapped)
 {
 	VkMemoryAllocateInfo info = {};

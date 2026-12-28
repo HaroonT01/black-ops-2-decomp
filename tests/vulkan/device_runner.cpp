@@ -17,6 +17,7 @@
 #include "enhanced/gfx_vk/vk_renderer.h"
 #include "enhanced/gfx_vk/vk_target.h"
 #include "enhanced/gfx_vk/vk_query.h"
+#include "enhanced/gfx_vk/vk_timing.h"
 #include "enhanced/gfx_vk/vk_pass.h"
 #include "enhanced/gfx_vk/vk_model_batch.h"
 #include "enhanced/gfx_vk/vk_latch.h"
@@ -1921,6 +1922,60 @@ static void RunQueries(Device *device)
 	delete store;
 }
 
+// -- the GPU's time for each part of a frame (vk_timing.cpp)
+static float s_times[GPU_PARTS], s_whole;
+static uint32_t s_drawn[GPU_PARTS];
+static int s_timesGiven;
+static void KeepTimes(const float parts[GPU_PARTS], const uint32_t draws[GPU_PARTS], float whole)
+{
+	memcpy(s_drawn, draws, sizeof(s_drawn));
+	memcpy(s_times, parts, sizeof(s_times));
+	s_whole = whole;
+	++s_timesGiven;
+}
+
+static void RunTimes(Device *device)
+{
+	std::printf("-- the GPU's times\n");
+	GpuTimer *timer = new GpuTimer;
+	CreateGpuTimer(timer, device);
+	if (timer->millisecondsPerTick == 0.0)
+	{
+		std::printf("(this device has no clock)\n");
+		delete timer;
+		return;
+	}
+	bool ok = true;
+	// four frames timed, the third with more marks than a frame has places for, then two not
+	for (int i = 0; ok && i < 6; ++i)
+	{
+		VkCommandBuffer commands = VK_NULL_HANDLE;
+		ok = BeginFrame(device, &commands) == FRAME_OK;
+		if (!ok)
+			break;
+		BeginGpuTimes(timer, commands, device->frameNumber % FRAME_SLOTS, i < 4, KeepTimes);
+		for (int j = 0; j < (i == 2 ? 100 : 1); ++j)
+		{
+			MarkGpuPart(timer, commands, GPU_PART_SHADOWS, 5 + 10 * j);
+			MarkGpuPart(timer, commands, GPU_PART_POST, 8 + 10 * j);
+		}
+		EndGpuTimes(timer, commands, 20);
+		ok = EndFrame(device) == FRAME_OK;
+		if (i == 1)
+			Check(s_timesGiven == 0, "nothing given before a timed frame's slot comes round");
+	}
+	float sum = 0.0f;
+	for (float part : s_times)
+		sum += part;
+	Check(ok && s_timesGiven == 4, "each timed frame given once");
+	Check(s_whole >= 0.0f && s_whole < 5000.0f && std::fabs(sum - s_whole) <= 0.001f + s_whole * 0.001f, "the parts add up to the whole");
+	Check(s_drawn[GPU_PART_OTHER] == 5 && s_drawn[GPU_PART_SHADOWS] == 3 && s_drawn[GPU_PART_POST] == 12, "each part has its draws");
+	Check(!timer->on && timer->count[0] == 0 && timer->count[1] == 0, "nothing recorded once it is off");
+	device->vk.DeviceWaitIdle(device->handle);
+	DestroyGpuTimer(timer);
+	delete timer;
+}
+
 // -- bound state and render passes (vk_pass.cpp), in real frames
 static bool AllPixels(const std::vector<unsigned char> &pixels, unsigned char r, unsigned char g, unsigned char b, unsigned char a)
 {
@@ -3517,6 +3572,7 @@ int main(int argc, char **argv)
 	RunTextures(&device);
 	RunTargets(&device);
 	RunQueries(&device);
+	RunTimes(&device);
 	RunPasses(&device);
 	RunCopies(&device);
 	RunDynamicTextures(&device);

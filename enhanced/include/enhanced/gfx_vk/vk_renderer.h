@@ -15,6 +15,7 @@
 #include "enhanced/gfx_vk/vk_query.h"
 #include "enhanced/gfx_vk/vk_pass.h"
 #include "enhanced/gfx_vk/vk_state.h"
+#include "enhanced/gfx_vk/vk_timing.h"
 
 namespace gfx {
 
@@ -37,6 +38,9 @@ struct Renderer
 	ShaderStore shaders;  // its compiler arena is allocated with the renderer
 	BufferStore buffers;
 	QueryStore queries;   // occlusion queries and the event queries used as fences
+	GpuTimer timer;       // the GPU's time for each part of a frame (P0222)
+	bool timeGpu;         // from the next frame on
+	GpuTimesFunction gpuTimes;
 	CommandContext immediate;                           // the render thread's (dx.context, gfxCmdBufState.prim.device)
 	PassState immediatePass;                            // what the render thread has bound, and its pass
 	CommandContext deferred[RENDERER_DEFERRED_CONTEXTS];
@@ -78,6 +82,8 @@ CommandContext *RendererFrameContext(Renderer *renderer);
 // with its frame begun, or a worker's, its commands begun for this frame the first time it is used after being
 // executed. Null when there is no frame. A worker's is used only on the worker's thread until FinishCommandList.
 PassState *RendererPass(Renderer *renderer, void *engineContext);
+// What the render thread records from here on is `part` of the frame (vk_timing.h).
+void RendererPart(Renderer *renderer, GpuPart part);
 // IDXGISwapChain::Present: ends the frame (begun if nothing was recorded) and presents it. `vsync` picks FIFO or
 // immediate presentation; a change remakes the swapchain before the next frame, as does a swapchain out of date.
 FrameStatus RendererPresent(Renderer *renderer, bool vsync);

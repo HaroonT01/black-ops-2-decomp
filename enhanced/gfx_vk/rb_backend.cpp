@@ -273,6 +273,8 @@ void RB_SwapBuffers()
 		FrameTiming_Add(FRAME_TIMING_VK_PRESENT, start);
 		FrameTiming_SubmitDrawStats(renderer->immediatePass.stats);
 		renderer->immediatePass.stats = {};
+		renderer->timeGpu = start != 0;  // P0222
+		renderer->gpuTimes = FrameTiming_GpuTimes;
 		EndBackBufferRead(renderer, copy, readback, framesBefore);
 	}
 	WebM_FrameAllAutoFrames();

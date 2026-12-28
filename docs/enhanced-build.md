@@ -656,7 +656,8 @@ before it reads input, so it doesn't wait in the GPU's queue (`r_lowLatency`, do
 - **`com_frameTiming 1`** measures where each frame's time goes and writes it once a second to
   `t6_frame_timing.log` next to `t6_enhanced.dll` (the Store build has no console output): frames per second, and the
   average and maximum in milliseconds of the main thread's own work, its waits (for the render thread, the display
-  and the worker jobs), and the render thread's frame (upload, back end, present) and idle time. `com_frameTiming 0`
+  and the worker jobs), and the render thread's frame (upload, back end, present) and idle time. With Vulkan and Direct3D 12
+  also the graphics card's time, part by part (P0222, [vulkan-renderer.md](vulkan-renderer.md)). `com_frameTiming 0`
   stops it. The setting is temporary. The log includes CPU frame interval percentiles and the most recent observed
   transition from loading to active play. That transition includes time spent waiting for the server.
 
