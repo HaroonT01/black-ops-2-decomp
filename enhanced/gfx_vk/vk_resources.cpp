@@ -541,6 +541,11 @@ void DestroyImage(Resources *resources, Image *image)
 	if (image->pending)
 		FlushUploads(resources);
 	const Device *device = resources->device;
+	if (image->place != 0 && resources->places != nullptr && resources->places->device != nullptr)
+	{
+		Lock places(&resources->places->lock);
+		resources->places->free[resources->places->freeCount++] = image->place;
+	}
 	if (image->owner != nullptr)
 	{
 		// a view of another image: the image and its memory are the owner's

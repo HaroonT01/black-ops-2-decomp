@@ -198,7 +198,18 @@ def align_argument_copies(ir):
     return _ARGUMENT_COPY.sub(r"\g<1>16", ir)
 
 
-def compile_unit(src, obj, arch, extra=()):
+_DEFINITION = re.compile(r'^define (dso_local )(?=[^@\n]*@(?:"([^"]+)"|([\w$.]+))\()', re.M)
+_WEAK_SECTION = re.compile(r'^(\s*\.section\s+\.text,"xr",)discard,("[^"\n]+"|[^\s,]+)(.*)$', re.M)
+
+
+def keep_replaceable(ir, replaced):
+    """src/ functions with an enhanced/ replacement: the link takes the replacement, so nothing in the same file may be
+    built from this body (inlined into a caller, or a caller told what it returns or leaves alone). A weak definition says
+    that it can be another one at the link."""
+    return _DEFINITION.sub(lambda m: "define weak " + m[1] if (m[2] or m[3]) in replaced else m[0], ir)
+
+
+def compile_unit(src, obj, arch, extra=(), replaced=frozenset()):
     """src -> obj through assembly: obj.s is kept, since exe_relative_asm may rewrite it and reassemble."""
     asm = obj.with_suffix(".s")
     flags = [ARCH[arch]["triple"], *ARCH[arch]["cflags"], *COMMON, *extra]
@@ -206,9 +217,11 @@ def compile_unit(src, obj, arch, extra=()):
         ir = obj.with_suffix(".ll")
         run("clang++", "-std=c++17", *flags, "-S", "-emit-llvm", "-Xclang", "-disable-llvm-passes",
             "-fno-discard-value-names", src, "-o", ir)
-        ir.write_text(align_argument_copies(ir.read_text()))
+        ir.write_text(keep_replaceable(align_argument_copies(ir.read_text()), replaced))
         run("clang++", *flags, "-Wno-unused-command-line-argument", "-S", ir, "-o", asm)
         ir.unlink()
+        if replaced:  # only the optimizer was to see it as weak: the section as every function's is (-ffunction-sections)
+            asm.write_text(_WEAK_SECTION.sub(lambda m: f"{m[1]}one_only,{m[2]}{m[3]}" if m[2].strip('"') in replaced else m[0], asm.read_text()))
     else:
         run("clang++", "-std=c++17", *flags, "-S", src, "-o", asm)
     for line in asm.read_text().splitlines():
@@ -481,7 +494,7 @@ def main():
             flags += ["-mavx2", "-mno-fma"]
         if optimize or (tree == "enhanced" and rel.as_posix() in avx2_units):
             flags += ["-O2", "-fno-strict-aliasing"]  # after COMMON's -O0, so it wins
-        compile_unit(src, obj, arch, flags)
+        compile_unit(src, obj, arch, flags, enhanced_defs if tree == "src" else frozenset())
         objs.append(obj)
         sources.append(obj)
         if tree == "enhanced":

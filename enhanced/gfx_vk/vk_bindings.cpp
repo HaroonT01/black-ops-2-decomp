@@ -130,6 +130,9 @@ bool CanInstanceModels(const PassState *state, bool lit)
 #else
 	if (!state || !state->vertexShader || !state->vertexShader->modelModule)
 		return false;
+	// (a shader that reaches everything through the record reads the instance's own, whichever rows)
+	if (state->context->device->allResources)
+		return state->context->device->useRecords && SupportsModelVariant(state->vertexShader->info) && (!state->pixelShader || state->pixelShader->modelModule);
 	const uint32_t varying = lit ? 0xffu : 0x0fu;
 	return !state->pixelShader || !(state->pixelShader->info.modelRowMask & varying);
 #endif

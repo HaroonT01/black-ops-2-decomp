@@ -6,7 +6,8 @@
 <dxbc-dir> holds the shaders tools/shaders/extract.py took out of the zones. For each one:
 
 1. enhanced/gfx_vk/dxbc_spirv.cpp compiles it and spirv-val accepts the module for Vulkan 1.3;
-2. it runs on a Vulkan device (tests/vulkan/shader_runner.cpp; lavapipe in CI) with random constants, inputs and
+2. it runs twice, bound as usual and with its constants, textures and samplers reached through the draw's record
+   (dxbc_spirv.h, SHADER_RECORDS), which must give the same bits; and it runs on a Vulkan device (tests/vulkan/shader_runner.cpp; lavapipe in CI) with random constants, inputs and
    texture colours, and tools/shaders/sm4.py (the reference interpreter, written from the Direct3D specification)
    runs the bytecode on the same values. Every output component the shader writes must agree: bit for bit when the
    bits aren't a float the device could round differently, otherwise within the tolerance below.
@@ -55,6 +56,7 @@ def build(work: Path):
     subprocess.run(["clang++", *common, ROOT / "tests" / "vulkan" / "dxbc_spirv_tool.cpp", compiler, "-o", work / "dxbc_spirv_tool"], check=True)
     subprocess.run(["clang++", *common, ROOT / "tests" / "vulkan" / "shader_runner.cpp", compiler, "-lvulkan", "-o", work / "shader_runner"], check=True)
     subprocess.run(["glslangValidator", "-V", "--quiet", ROOT / "tests" / "vulkan" / "passthrough.vert", "-o", work / "passthrough.spv"], check=True)
+    subprocess.run(["glslangValidator", "-V", "--quiet", "-DRECORDS", ROOT / "tests" / "vulkan" / "passthrough.vert", "-o", work / "passthrough_records.spv"], check=True)
 
 
 def make_inputs(rng, seed):
@@ -223,8 +225,9 @@ def main():
     for line in failures[:20]:
         print(line)
     invalid = 0
-    modules = [spv / (f.stem + ".spv") for f in files] + variants
-    print(f"Validating {len(variants)} additional static model vertex variants", flush=True)
+    records = [spv / (f.stem + ".spv.records") for f in files]
+    modules = [spv / (f.stem + ".spv") for f in files] + variants + records
+    print(f"Validating {len(variants)} additional static model vertex variants and {len(records)} that reach everything through the draw's record", flush=True)
     for i in range(0, len(modules), 64):
         batch = modules[i:i + 64]
         procs = [(m, subprocess.Popen(["spirv-val", "--target-env", "vulkan1.3", m], stderr=subprocess.PIPE, text=True))
@@ -259,8 +262,10 @@ def main():
                 if shaders[f].stage == "vs":
                     constants = turned_constants(constants, camera)
                 cases.append((f, constants, inputs, textures))
-    r = subprocess.run([args.work / "shader_runner", args.work / "cases.bin", args.work / "results.bin", args.work / "passthrough.spv"],
+    r = subprocess.run([args.work / "shader_runner", args.work / "cases.bin", args.work / "results.bin", args.work / "passthrough.spv", args.work / "passthrough_records.spv"],
                        capture_output=True, text=True)
+    if "through a record" in r.stderr:
+        print("\n".join(line for line in r.stderr.splitlines()[-40:]))
     if r.returncode:
         print(r.stderr[-2000:])
         sys.exit("shader_runner failed")

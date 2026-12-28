@@ -81,6 +81,8 @@ jobs:
           for b in CoDMPServer_PC t6mp t6mp_msstore t6zm_msstore t6sp_msstore; do python tools/fetch_originals.py $b originals --only exe; done
       - name: Build
         run: python tools/build_recon.py --build ${{ matrix.build }} --enhanced
+      - name: Replaced functions are called, not built into their callers
+        run: python tests/test_replaced_functions.py
       - name: Differential tests
         if: matrix.tests == 'differential'
         run: python tests/differential/run.py --build ${{ matrix.build }} --enhanced

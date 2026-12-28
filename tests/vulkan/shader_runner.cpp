@@ -19,6 +19,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -196,7 +197,10 @@ void InitVulkan()
 	v13.shaderDemoteToHelperInvocation = VK_TRUE;
 	const char *extensions[] = {VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME};
 	VkDeviceCreateInfo deviceInfo = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-	deviceInfo.pNext = &v13;
+	VkPhysicalDeviceVulkan12Features v12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+	v12.pNext = &v13;
+	v12.runtimeDescriptorArray = v12.descriptorBindingPartiallyBound = v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+	deviceInfo.pNext = &v12;
 	deviceInfo.queueCreateInfoCount = 1;
 	deviceInfo.pQueueCreateInfos = &queueInfo;
 	deviceInfo.enabledExtensionCount = 1;
@@ -216,10 +220,10 @@ void InitVulkan()
 	cmdInfo.commandBufferCount = 1;
 	CHECK(vkAllocateCommandBuffers(device, &cmdInfo, &cmd));
 	const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 32}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64},
-	                                      {VK_DESCRIPTOR_TYPE_SAMPLER, 64}};
+	                                      {VK_DESCRIPTOR_TYPE_SAMPLER, 64}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4}};
 	VkDescriptorPoolCreateInfo descriptorInfo = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 	descriptorInfo.maxSets = 8;
-	descriptorInfo.poolSizeCount = 3;
+	descriptorInfo.poolSizeCount = 4;
 	descriptorInfo.pPoolSizes = sizes;
 	CHECK(vkCreateDescriptorPool(device, &descriptorInfo, nullptr, &descriptorPool));
 	VkSamplerCreateInfo sampler = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -313,10 +317,15 @@ struct Result
 
 Image targets[8];
 Buffer constantBuffers[4], cameraBuffer, inputBuffer, readback, vertexBuffer;
-VkShaderModule passthrough;
+VkShaderModule passthrough, passthroughRecords;
+Buffer recordBuffer;
+// SHADER_RECORDS: the draw is instance 2, and its buffers, images and samplers are not where their registers say
+enum : uint32_t { RECORD = 2, CB1_ROW = 64, CB2_ROW = 320, TABLE_ROW = 600, RECORD_BUFFER_ROWS = 640, ALL_IMAGES = 32 };
+uint32_t ImagePlace(uint32_t reg) { return (reg * 7 + 3) % ALL_IMAGES; }
+uint32_t SamplerPlace(uint32_t reg) { return (reg * 5 + 1) % ALL_IMAGES; }
 std::vector<uint8_t> arenaMemory(16u << 20);
 
-bool Run(const Case &c, Result &result)
+bool Run(const Case &c, Result &result, bool records)
 {
 	std::vector<uint8_t> dxbc;
 	FILE *f = fopen(c.path.c_str(), "rb");
@@ -331,9 +340,9 @@ bool Run(const Case &c, Result &result)
 	fclose(f);
 
 	gfx::Arena arena = {arenaMemory.data(), arenaMemory.size(), 0};
-	const gfx::ShaderBindings bindings = {0, 0, 1, 0, 1, 32, 20};
+	const gfx::ShaderBindings bindings = {0, 0, 1, 0, 1, 32, 20, 21, 1, 0, 1};
 	gfx::ShaderResult shader;
-	if (!gfx::DxbcToSpirv(dxbc.data(), dxbc.size(), bindings, arena, shader))
+	if (!gfx::DxbcToSpirv(dxbc.data(), dxbc.size(), bindings, arena, shader, records ? gfx::SHADER_RECORDS : gfx::SHADER_PLAIN))
 	{
 		fprintf(stderr, "%s: %s at token %u\n", c.path.c_str(), shader.error, shader.errorToken);
 		result.status = 1;
@@ -358,11 +367,17 @@ bool Run(const Case &c, Result &result)
 	// descriptor set layouts: 0 constant buffers, 1 textures and samplers, 2 the passthrough vertex shader's values
 	std::vector<VkDescriptorSetLayoutBinding> set0, set1;
 	for (uint32_t i = 0; i < 4; ++i)
-		if (info.constantBufferVec4s[i])
+		if (info.constantBufferVec4s[i] && (!records || i == 0))
 			set0.push_back({i, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_ALL_GRAPHICS, nullptr});
 	if (info.readsCamera)
 		set0.push_back({20, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr});
-	for (uint32_t i = 0; i < 32; ++i)
+	if (records)
+	{
+		set0.push_back({21, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_ALL_GRAPHICS, nullptr});
+		set1.push_back({0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, ALL_IMAGES, VK_SHADER_STAGE_ALL_GRAPHICS, nullptr});
+		set1.push_back({1, VK_DESCRIPTOR_TYPE_SAMPLER, ALL_IMAGES, VK_SHADER_STAGE_ALL_GRAPHICS, nullptr});
+	}
+	for (uint32_t i = 0; i < 32 && !records; ++i)
 	{
 		if (info.textures & (1u << i))
 			set1.push_back({i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_ALL_GRAPHICS, nullptr});
@@ -377,7 +392,11 @@ bool Run(const Case &c, Result &result)
 	CHECK(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layouts[0]));
 	layoutInfo.bindingCount = uint32_t(set1.size());
 	layoutInfo.pBindings = set1.data();
+	const VkDescriptorBindingFlags partly[2] = {VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT, VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT};
+	VkDescriptorSetLayoutBindingFlagsCreateInfo flags = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO, nullptr, 2, partly};
+	layoutInfo.pNext = records ? &flags : nullptr;
 	CHECK(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layouts[1]));
+	layoutInfo.pNext = nullptr;
 	layoutInfo.bindingCount = 1;
 	layoutInfo.pBindings = &set2;
 	CHECK(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &layouts[2]));
@@ -390,6 +409,21 @@ bool Run(const Case &c, Result &result)
 	// inputs
 	for (uint32_t i = 0; i < 4; ++i)
 		memcpy(constantBuffers[i].mapped, c.constants[i], sizeof(c.constants[i]));
+	if (records)
+	{
+		float (*rows)[4] = static_cast<float (*)[4]>(recordBuffer.mapped);
+		for (uint32_t i = 0; i < RECORD_BUFFER_ROWS * 4; ++i)
+			rows[0][i] = NAN;
+		memcpy(rows[RECORD * gfx::RECORD_ROWS], c.constants[3], gfx::MODEL_BYTES);
+		memcpy(rows[CB1_ROW], c.constants[1], sizeof(c.constants[1]));
+		memcpy(rows[CB2_ROW], c.constants[2], sizeof(c.constants[2]));
+		const uint32_t links[4] = {CB1_ROW, CB2_ROW, TABLE_ROW, 0};
+		memcpy(rows[RECORD * gfx::RECORD_ROWS + gfx::MODEL_ROWS], links, sizeof(links));
+		uint32_t table[gfx::TABLE_WORDS];
+		for (uint32_t i = 0; i < gfx::TABLE_WORDS; ++i)
+			table[i] = ImagePlace(i) | SamplerPlace(i) << gfx::TABLE_SAMPLER_SHIFT;
+		memcpy(rows[TABLE_ROW], table, sizeof(table));
+	}
 	memcpy(cameraBuffer.mapped, c.camera, sizeof(c.camera));
 	memcpy(inputBuffer.mapped, c.inputs, sizeof(c.inputs));
 	memcpy(vertexBuffer.mapped, c.inputs, sizeof(c.inputs));
@@ -446,7 +480,8 @@ bool Run(const Case &c, Result &result)
 			imageInfos[i] = {VK_NULL_HANDLE, textures[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 			VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
 			w.dstSet = sets[1];
-			w.dstBinding = i;
+			w.dstBinding = records ? 0 : i;
+			w.dstArrayElement = records ? ImagePlace(i) : 0;
 			w.descriptorCount = 1;
 			w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 			w.pImageInfo = &imageInfos[i];
@@ -457,7 +492,8 @@ bool Run(const Case &c, Result &result)
 			imageInfos[32 + i] = {(info.compareSamplers >> i) & 1 ? compareSampler : plainSampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
 			VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
 			w.dstSet = sets[1];
-			w.dstBinding = 32 + i;
+			w.dstBinding = records ? 1 : 32 + i;
+			w.dstArrayElement = records ? SamplerPlace(i) : 0;
 			w.descriptorCount = 1;
 			w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
 			w.pImageInfo = &imageInfos[32 + i];
@@ -465,7 +501,7 @@ bool Run(const Case &c, Result &result)
 		}
 	}
 	for (uint32_t i = 0; i < 4; ++i)
-		if (info.constantBufferVec4s[i])
+		if (info.constantBufferVec4s[i] && (!records || i == 0))
 		{
 			bufferInfos[i] = {constantBuffers[i].buffer, 0, 4096};
 			VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -485,6 +521,17 @@ bool Run(const Case &c, Result &result)
 		w.descriptorCount = 1;
 		w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		w.pBufferInfo = &bufferInfos[5];
+		writes.push_back(w);
+	}
+	if (records)
+	{
+		bufferInfos[6] = {recordBuffer.buffer, 0, VK_WHOLE_SIZE};
+		VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+		w.dstSet = sets[0];
+		w.dstBinding = 21;
+		w.descriptorCount = 1;
+		w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		w.pBufferInfo = &bufferInfos[6];
 		writes.push_back(w);
 	}
 	bufferInfos[4] = {inputBuffer.buffer, 0, 256};
@@ -509,7 +556,7 @@ bool Run(const Case &c, Result &result)
 	VkPipelineShaderStageCreateInfo stages[2] = {};
 	stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-	stages[0].module = vertex ? module : passthrough;
+	stages[0].module = vertex ? module : records ? passthroughRecords : passthrough;
 	stages[0].pName = "main";
 	stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
 	stages[1].module = module;
@@ -611,11 +658,11 @@ bool Run(const Case &c, Result &result)
 			vkCmdBindVertexBuffers(cmd, 0, 1, &vertexBuffer.buffer, &zero);
 			BindTransformFeedbackBuffers(cmd, 0, 1, &readback.buffer, &zero, &size);
 			BeginTransformFeedback(cmd, 0, 0, nullptr, nullptr);
-			vkCmdDraw(cmd, 1, 1, 0, 0);
+			vkCmdDraw(cmd, 1, 1, 0, records ? RECORD : 0);
 			EndTransformFeedback(cmd, 0, 0, nullptr, nullptr);
 		}
 		else
-			vkCmdDraw(cmd, 3, 1, 0, 0);
+			vkCmdDraw(cmd, 3, 1, 0, records ? RECORD : 0);
 		vkCmdEndRendering(cmd);
 		for (uint32_t i = 0; i < targetCount; ++i)
 		{
@@ -654,9 +701,9 @@ template <class T> bool ReadValue(FILE *f, T &value)
 
 int main(int argc, char **argv)
 {
-	if (argc != 4)
+	if (argc != 5)
 	{
-		fprintf(stderr, "usage: shader_runner <cases.bin> <results.bin> <passthrough_vs.spv>\n");
+		fprintf(stderr, "usage: shader_runner <cases.bin> <results.bin> <passthrough_vs.spv> <passthrough_records.spv>\n");
 		return 2;
 	}
 	InitVulkan();
@@ -668,15 +715,17 @@ int main(int argc, char **argv)
 	inputBuffer = MakeBuffer(256, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
 	cameraBuffer = MakeBuffer(128, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
 	vertexBuffer = MakeBuffer(256, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+	recordBuffer = MakeBuffer(RECORD_BUFFER_ROWS * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 	readback = MakeBuffer(32 * 16, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT);
+	for (int which = 3; which < 5; ++which)
 	{
-		FILE *f = fopen(argv[3], "rb");
+		FILE *f = fopen(argv[which], "rb");
 		if (!f)
 			return 2;
 		std::vector<uint32_t> words(1 << 16);
 		const size_t n = fread(words.data(), 4, words.size(), f);
 		fclose(f);
-		passthrough = Module(words.data(), n);
+		(which == 3 ? passthrough : passthroughRecords) = Module(words.data(), n);
 	}
 	FILE *in = fopen(argv[1], "rb"), *out = fopen(argv[2], "wb");
 	uint32_t magic, count;
@@ -693,7 +742,21 @@ int main(int argc, char **argv)
 		if (fread(&c.path[0], 1, length, in) != length || !ReadValue(in, c.constants) || !ReadValue(in, c.inputs) || !ReadValue(in, c.textures) || !ReadValue(in, c.camera))
 			return 2;
 		Result result = {};
-		ran += Run(c, result);
+		ran += Run(c, result, false);
+		// the same shader with everything reached through the draw's record: the same values, to the bit
+		Result other = {};
+		if (result.status == 0 && Run(c, other, true))
+		{
+			// (a captured vertex shader's register 15 is the record's number)
+			memcpy(other.values[16], result.values[16], sizeof(other.values[16]));
+			if (memcmp(other.values, result.values, sizeof(other.values)) != 0)
+			{
+				fprintf(stderr, "%s: other values through a record\n", c.path.c_str());
+				result.status = 3;
+			}
+		}
+		else if (result.status == 0)
+			result.status = other.status;
 		fwrite(&result, sizeof(result), 1, out);
 	}
 	fclose(out);

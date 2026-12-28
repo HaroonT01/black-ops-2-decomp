@@ -40,6 +40,7 @@ constexpr AspectFlags ASPECT_COLOR = VK_IMAGE_ASPECT_COLOR_BIT, ASPECT_DEPTH = V
 	X(DestroyInstance) \
 	X(EnumeratePhysicalDevices) \
 	X(GetPhysicalDeviceProperties) \
+	X(GetPhysicalDeviceProperties2) \
 	X(GetPhysicalDeviceFeatures2) \
 	X(GetPhysicalDeviceQueueFamilyProperties) \
 	X(GetPhysicalDeviceMemoryProperties) \
@@ -111,6 +112,7 @@ constexpr AspectFlags ASPECT_COLOR = VK_IMAGE_ASPECT_COLOR_BIT, ASPECT_DEPTH = V
 	X(DestroyPipelineLayout) \
 	X(CreateDescriptorPool) \
 	X(DestroyDescriptorPool) \
+	X(ResetDescriptorPool) \
 	X(AllocateDescriptorSets) \
 	X(UpdateDescriptorSets) \
 	X(CreatePipelineCache) \
@@ -121,7 +123,6 @@ constexpr AspectFlags ASPECT_COLOR = VK_IMAGE_ASPECT_COLOR_BIT, ASPECT_DEPTH = V
 	X(DestroyPipeline) \
 	X(CmdBindPipeline) \
 	X(CmdBindDescriptorSets) \
-	X(CmdPushDescriptorSetKHR) \
 	X(CmdBindVertexBuffers) \
 	X(CmdBindVertexBuffers2) \
 	X(CmdBindIndexBuffer) \
@@ -190,6 +191,7 @@ struct Host
 	bool (*windowSize)(const Host *host, uint32_t *width, uint32_t *height);
 };
 
+enum : uint32_t { ALL_IMAGES = 16384 };  // places in the table of every image (P0227)
 enum : uint32_t { MAX_SWAPCHAIN_IMAGES = 8, FRAME_SLOTS = 2, FRAME_MAX_COMMAND_BUFFERS = 8 };
 
 struct Swapchain
@@ -236,6 +238,8 @@ struct Device
 	bool samplerAnisotropy;    // enabled where the device has it (r_texFilterQuality's anisotropic filters)
 	bool fillModeNonSolid;     // enabled where the device has it (state bit 31's wireframe)
 	bool multiDrawIndirect;    // enabled where the device has it, with first instances in the list (P0226)
+	bool allResources;         // arrays of every image and sampler, written while in use (P0227): enabled where the device has them
+	bool useRecords;           // with those: draws reach their constants and textures through their record (r_vkAllResources)
 	bool occlusionQueryPrecise;  // enabled where the device has it: occlusion queries count samples exactly
 	Latency latency;           // the vendors' low latency modes and what the built-in one is told (P0166)
 	Swapchain swapchain;
@@ -255,6 +259,8 @@ struct Device
 	// serialize, and the render thread's frames and the uploads of any thread share the one queue (SubmitToQueue,
 	// PresentToQueue, WaitDeviceIdle)
 	mutable volatile int queueLock;
+	mutable volatile bool lost;  // a call said VK_ERROR_DEVICE_LOST: nothing more will be drawn (said in the log, once: DeviceLost)
+	PFN_vkGetDeviceFaultInfoEXT faultInfo;  // what the driver knows of it (VK_EXT_device_fault), or null
 };
 
 struct SwapchainDesc
@@ -280,7 +286,7 @@ enum FrameStatus : uint32_t
 
 // The instance, the host's surface, the best physical device that can present to it, and the logical device.
 // False, with a message, when the machine can't run the renderer: Vulkan 1.3 with dynamic rendering and
-// synchronization2, host query reset, null descriptors (VK_EXT_robustness2), BC texture compression (the zones' textures), VK_KHR_swapchain and VK_KHR_push_descriptor are
+// synchronization2, host query reset, null descriptors (VK_EXT_robustness2), BC texture compression (the zones' textures) and VK_KHR_swapchain are
 // required.
 bool CreateDevice(Device *device, const Host *host);
 // Waits for the GPU, then destroys everything CreateDevice and CreateSwapchain made. Safe on a half-made device.

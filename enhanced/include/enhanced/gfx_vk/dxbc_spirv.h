@@ -30,7 +30,8 @@ struct ShaderBindings
 	// constants' set. A vertex shader's reads of a camera matrix's rows (CameraRow) are turned by it. NO_CAMERA_BINDING:
 	// the shader is compiled as it is.
 	uint32_t cameraBinding = 0xFFFFFFFFu;
-	uint32_t modelBinding = 0;              // the variant with models' records: a storage block, in the constants' set
+	uint32_t modelBinding = 0;              // the variants with records: a storage block, in the constants' set
+	uint32_t allSet = 2, imagesBinding = 0, samplersBinding = 1;  // SHADER_RECORDS: every image and every sampler
 };
 
 enum : uint32_t { NO_CAMERA_BINDING = 0xFFFFFFFFu };
@@ -67,8 +68,19 @@ enum : uint32_t { MODEL_ROWS = 12, MODEL_BYTES = MODEL_ROWS * 16, MODEL_BATCH = 
 #ifdef T6_D3D12
 enum : uint32_t { MODEL_RECORD = 256 };
 #else
-enum : uint32_t { MODEL_RECORD = MODEL_BYTES };
+enum : uint32_t { MODEL_RECORD = MODEL_BYTES + 16 };
 #endif
+enum : uint32_t { RECORD_ROWS = MODEL_RECORD / 16 };
+
+// How a shader reaches what a draw gives it (Vulkan).
+// - PLAIN: everything bound before the draw.
+// - MODELS: a vertex shader's cb3 is the instance's record in a storage buffer (P0226).
+// - RECORDS: nothing but cb0 and the camera is bound for the draw (P0227). The instance's record has cb3 and a row of links:
+//   where cb1, cb2 and the draw's table are in the same buffer, in float4s. The table is 16 words, one for each register
+//   n: t<n>'s place among all images, and in the top 8 bits s<n>'s among all samplers. The vertex shader hands
+//   the record's number on to the pixel shader in RECORD_LOCATION, which no shader of the game uses.
+enum ShaderVariant : uint32_t { SHADER_PLAIN, SHADER_MODELS, SHADER_RECORDS };
+enum : uint32_t { RECORD_LOCATION = 15, TABLE_WORDS = 16, TABLE_SAMPLER_SHIFT = 24, TABLE_IMAGE_MASK = 0xFFFFFF };
 
 // What the shader reads and writes: everything pipeline creation needs to know about it.
 struct ShaderInterface
@@ -106,6 +118,6 @@ struct ShaderResult
 // Compiles one DXBC container (vs_4_0 or ps_4_0). False with result.error set when the container is malformed or uses
 // something not handled; nothing is ever approximated.
 bool DxbcToSpirv(const void *dxbc, size_t size, const ShaderBindings &bindings, Arena &arena, ShaderResult &result,
-                 bool instanceModels = false);
+                 uint32_t variant = SHADER_PLAIN);
 
 }  // namespace gfx

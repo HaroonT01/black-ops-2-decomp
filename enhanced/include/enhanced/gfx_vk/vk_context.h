@@ -37,6 +37,15 @@ struct ConstantRing
 	VkDeviceSize used;   // bytes taken from it
 };
 
+// Descriptor sets for one recording: each written once, given out from pools that are reset when the slot is recorded again.
+// (Not pushed descriptors: Intel's Windows driver 101.9261 loses some of what is pushed; P0228.)
+enum : uint32_t { SET_MAX_POOLS = 8, SET_FIRST_POOL = 512 };
+struct SetPools
+{
+	VkDescriptorPool pools[SET_MAX_POOLS];  // each twice the size of the one before
+	uint32_t count, current, used;
+};
+
 // The attachments of the pass a deferred context draws into (the secondary command buffer inherits it).
 struct PassFormats
 {
@@ -61,6 +70,7 @@ struct CommandContext
 	VkCommandPool pools[FRAME_SLOTS];
 	VkCommandBuffer commands[FRAME_SLOTS];
 	ConstantRing rings[FRAME_SLOTS];
+	SetPools sets[FRAME_SLOTS];
 	uint32_t slot;               // the slot being recorded
 	uint32_t epoch;              // recordings begun: what was allocated from the ring in an earlier one may be gone
 	bool recording;
@@ -103,6 +113,8 @@ struct Constants
 	VkDeviceSize offset;
 };
 bool AllocateConstants(CommandContext *context, VkDeviceSize size, Constants *constants);
+// A set for this recording, not written yet; null when none can be had.
+VkDescriptorSet AllocateSet(CommandContext *context, VkDescriptorSetLayout layout);
 
 }  // namespace gfx
 #endif  // T6_VULKAN

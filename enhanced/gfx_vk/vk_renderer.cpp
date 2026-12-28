@@ -38,6 +38,9 @@ bool CreateRenderer(Renderer *renderer, const RendererDesc *desc)
 		return Fail(renderer, API_NAME ": the camera latch's buffers could not be created");
 	if (!CreatePipelineLayout(&renderer->layout, &renderer->device, &renderer->samplers, &renderer->latch))
 		return Fail(renderer, API_NAME ": the pipeline layout could not be created");
+#ifdef T6_VULKAN
+	renderer->resources.places = &renderer->layout.images;
+#endif
 	if (!CreatePipelineCache(&renderer->cache, &renderer->device, desc->pipelineCacheData, desc->pipelineCacheSize))
 		return Fail(renderer, API_NAME ": the pipeline cache could not be created");
 	InitPipelineTable(&renderer->pipelines, &renderer->cache, &renderer->layout);
@@ -257,6 +260,8 @@ FrameStatus RendererPresent(Renderer *renderer, bool vsync)
 	const FrameStatus status = EndRendererFrame(renderer, true);
 	if (status == FRAME_FAILED)
 		++renderer->frameFailures;
+	else
+		++renderer->framesShown;
 	if (status == FRAME_OUT_OF_DATE)
 		renderer->swapchainStale = true;
 	if (vsync != renderer->swapchainDesc.vsync)

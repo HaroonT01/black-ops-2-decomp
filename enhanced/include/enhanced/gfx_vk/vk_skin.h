@@ -102,7 +102,7 @@ void DestroySkinPipeline(SkinPipeline *pipeline, Device *device);
 void BeginSkinning(const Device *device, Commands commands, const Buffer *out, bool copies);
 void CopySkinned(const Device *device, Commands commands, const Constants &from, uint32_t fromOffset, const Buffer *out, uint32_t offset, uint32_t size);
 void BeginSkinJobs(const Device *device, Commands commands, const SkinPipeline *pipeline, const Buffer *out, bool copies);
-void BindSkinPage(const Device *device, Commands commands, const SkinPipeline *pipeline, const Buffer *page, const Constants &bones, uint32_t boneBytes, const Buffer *out);
+bool BindSkinPage(CommandContext *context, Commands commands, const SkinPipeline *pipeline, const Buffer *page, const Constants &bones, uint32_t boneBytes, const Buffer *out);
 void DispatchSkinJob(const Device *device, Commands commands, const SkinPipeline *pipeline, const SkinJob &job);
 void EndSkinning(const Device *device, Commands commands, const Buffer *out, bool jobs);
 

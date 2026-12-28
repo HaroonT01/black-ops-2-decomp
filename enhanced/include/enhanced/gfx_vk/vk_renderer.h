@@ -50,6 +50,7 @@ struct Renderer
 	uint32_t deferredCount;
 	SwapchainDesc swapchainDesc;  // what the swapchain was last made from (remade from it when it goes out of date)
 	bool swapchainStale;          // out of date, or v-sync changed: remade before the next frame
+	uint32_t framesShown;         // frames presented
 	uint32_t frameFailures;       // frames that could not be begun or presented
 	bool created;
 	uint32_t windowWidth, windowHeight;  // the window size a swapchain was last made again for (RendererFrameContext)

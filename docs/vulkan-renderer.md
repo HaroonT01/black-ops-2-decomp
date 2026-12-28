@@ -96,8 +96,8 @@ persistently mapped ring: a dirty buffer is copied into the ring and bound by of
 docs/late-latch.md) has a block of its own, which every vertex shader reads its camera matrices through.
 
 **Textures and samplers.** The engine already filters redundant binds (`samplerTexture[16]`, `samplerState[16]` in
-`GfxCmdBufState`); what changes is pushed as descriptors (`VK_KHR_push_descriptor`, core since Vulkan 1.4), image by
-texture register and sampler by sampler register.
+`GfxCmdBufState`); a draw with something changed takes a new
+descriptor set, from pools that are reset with the frame (not pushed descriptors, which Intel's Windows driver loses: P0228).
 
 **Threads.** The engine records draws on worker threads into deferred contexts and plays the lists back on the render
 thread in a fixed order. Each worker's context records a secondary command buffer directly; the render thread

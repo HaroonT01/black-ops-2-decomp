@@ -29,7 +29,6 @@ bool CreateComputePipeline(CameraLatch *latch)
 	}
 	VkDescriptorSetLayoutCreateInfo setInfo = {};
 	setInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-	setInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
 	setInfo.bindingCount = 3;
 	setInfo.pBindings = bindings;
 	if (device->vk.CreateDescriptorSetLayout(device->handle, &setInfo, nullptr, &latch->setLayout) != VK_SUCCESS)
@@ -40,6 +39,40 @@ bool CreateComputePipeline(CameraLatch *latch)
 	layoutInfo.pSetLayouts = &latch->setLayout;
 	if (device->vk.CreatePipelineLayout(device->handle, &layoutInfo, nullptr, &latch->layout) != VK_SUCCESS)
 		return false;
+	const VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * FRAME_SLOTS};
+	VkDescriptorPoolCreateInfo poolInfo = {};
+	poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+	poolInfo.maxSets = FRAME_SLOTS;
+	poolInfo.poolSizeCount = 1;
+	poolInfo.pPoolSizes = &size;
+	if (device->vk.CreateDescriptorPool(device->handle, &poolInfo, nullptr, &latch->pool) != VK_SUCCESS)
+		return false;
+	for (uint32_t slot = 0; slot < FRAME_SLOTS; ++slot)
+	{
+		VkDescriptorSetAllocateInfo allocate = {};
+		allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+		allocate.descriptorPool = latch->pool;
+		allocate.descriptorSetCount = 1;
+		allocate.pSetLayouts = &latch->setLayout;
+		if (device->vk.AllocateDescriptorSets(device->handle, &allocate, &latch->sets[slot]) != VK_SUCCESS)
+			return false;
+		const VkDescriptorBufferInfo buffers[3] = {
+			{latch->shared.handle, PARAMS_AT + STRIDE * slot, sizeof(CameraLatchParams)},
+			{latch->live.handle, 0, sizeof(CameraLatchLive)},
+			{latch->turned.handle, STRIDE * slot, sizeof(CameraLatchMatrices)},
+		};
+		VkWriteDescriptorSet writes[3] = {};
+		for (uint32_t i = 0; i < 3; ++i)
+		{
+			writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+			writes[i].dstSet = latch->sets[slot];
+			writes[i].dstBinding = i;
+			writes[i].descriptorCount = 1;
+			writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+			writes[i].pBufferInfo = &buffers[i];
+		}
+		device->vk.UpdateDescriptorSets(device->handle, 3, writes, 0, nullptr);
+	}
 	VkShaderModuleCreateInfo moduleInfo = {};
 	moduleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
 	moduleInfo.codeSize = sizeof(CAMERA_LATCH_SPV);
@@ -121,6 +154,8 @@ void DestroyLatch(CameraLatch *latch)
 		device->vk.DestroyPipeline(device->handle, latch->pipeline, nullptr);
 	if (latch->layout != VK_NULL_HANDLE)
 		device->vk.DestroyPipelineLayout(device->handle, latch->layout, nullptr);
+	if (latch->pool != VK_NULL_HANDLE)
+		device->vk.DestroyDescriptorPool(device->handle, latch->pool, nullptr);
 	if (latch->setLayout != VK_NULL_HANDLE)
 		device->vk.DestroyDescriptorSetLayout(device->handle, latch->setLayout, nullptr);
 	Buffer *const buffers[] = {&latch->shared, &latch->turned, &latch->live};
@@ -142,18 +177,8 @@ void BeginLatch(CameraLatch *latch, VkCommandBuffer commands, uint32_t slot, uin
 	Barrier(device, commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
 	        VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
 	        VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-	const VkDescriptorBufferInfo buffers[3] = {
-		{latch->shared.handle, PARAMS_AT + STRIDE * slot, sizeof(CameraLatchParams)},
-		{latch->live.handle, 0, sizeof(CameraLatchLive)},
-		{latch->turned.handle, STRIDE * slot, sizeof(CameraLatchMatrices)},
-	};
-	VkWriteDescriptorSet write = {};
-	write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	write.descriptorCount = 3;
-	write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-	write.pBufferInfo = buffers;
 	device->vk.CmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, latch->pipeline);
-	device->vk.CmdPushDescriptorSetKHR(commands, VK_PIPELINE_BIND_POINT_COMPUTE, latch->layout, 0, 1, &write);
+	device->vk.CmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, latch->layout, 0, 1, &latch->sets[slot], 0, nullptr);
 	device->vk.CmdDispatch(commands, 1, 1, 1);
 	Barrier(device, commands, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 	        VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT);

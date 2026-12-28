@@ -18,7 +18,11 @@ layout(location = 11) out vec4 v11;
 layout(location = 12) out vec4 v12;
 layout(location = 13) out vec4 v13;
 layout(location = 14) out vec4 v14;
+#ifdef RECORDS
+layout(location = 15) flat out uint record;  // what the game's vertex shaders hand on (dxbc_spirv.h, SHADER_RECORDS)
+#else
 layout(location = 15) out vec4 v15;
+#endif
 void main()
 {
 	vec2 corner = vec2(float((gl_VertexIndex << 1) & 2), float(gl_VertexIndex & 2));
@@ -26,5 +30,10 @@ void main()
 	v0 = inputs.value[0]; v1 = inputs.value[1]; v2 = inputs.value[2]; v3 = inputs.value[3];
 	v4 = inputs.value[4]; v5 = inputs.value[5]; v6 = inputs.value[6]; v7 = inputs.value[7];
 	v8 = inputs.value[8]; v9 = inputs.value[9]; v10 = inputs.value[10]; v11 = inputs.value[11];
-	v12 = inputs.value[12]; v13 = inputs.value[13]; v14 = inputs.value[14]; v15 = inputs.value[15];
+	v12 = inputs.value[12]; v13 = inputs.value[13]; v14 = inputs.value[14];
+#ifdef RECORDS
+	record = gl_InstanceIndex;
+#else
+	v15 = inputs.value[15];
+#endif
 }

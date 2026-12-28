@@ -39,7 +39,6 @@ bool CreateSkinPipeline(SkinPipeline *pipeline, Device *device)
 		bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
 	VkDescriptorSetLayoutCreateInfo setInfo = {};
 	setInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-	setInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
 	setInfo.bindingCount = 3;
 	setInfo.pBindings = bindings;
 	const VkPushConstantRange constants = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
@@ -106,16 +105,27 @@ void BeginSkinJobs(const Device *device, VkCommandBuffer commands, const SkinPip
 	device->vk.CmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->handle);
 }
 
-void BindSkinPage(const Device *device, VkCommandBuffer commands, const SkinPipeline *pipeline, const Buffer *page, const Constants &bones,
+bool BindSkinPage(CommandContext *context, VkCommandBuffer commands, const SkinPipeline *pipeline, const Buffer *page, const Constants &bones,
                   uint32_t boneBytes, const Buffer *out)
 {
 	const VkDescriptorBufferInfo buffers[3] = {{page->handle, 0, VK_WHOLE_SIZE}, {bones.buffer, bones.offset, boneBytes}, {out->handle, 0, VK_WHOLE_SIZE}};
-	VkWriteDescriptorSet write = {};
-	write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	write.descriptorCount = 3;
-	write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-	write.pBufferInfo = buffers;
-	device->vk.CmdPushDescriptorSetKHR(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout, 0, 1, &write);
+	const Device *const device = context->device;
+	const VkDescriptorSet set = AllocateSet(context, pipeline->setLayout);
+	if (set == VK_NULL_HANDLE)
+		return false;
+	VkWriteDescriptorSet writes[3] = {};
+	for (uint32_t i = 0; i < 3; ++i)
+	{
+		writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		writes[i].dstSet = set;
+		writes[i].dstBinding = i;
+		writes[i].descriptorCount = 1;
+		writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		writes[i].pBufferInfo = &buffers[i];
+	}
+	device->vk.UpdateDescriptorSets(device->handle, 3, writes, 0, nullptr);
+	device->vk.CmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout, 0, 1, &set, 0, nullptr);
+	return true;
 }
 
 void DispatchSkinJob(const Device *device, VkCommandBuffer commands, const SkinPipeline *pipeline, const SkinJob &job)

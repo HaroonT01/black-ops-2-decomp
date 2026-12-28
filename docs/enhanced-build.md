@@ -54,8 +54,35 @@ vertices are placed so one binding reaches all of them. In Vulkan a model's posi
 the shader indexes, moving objects' included, so draws with the same pipeline, textures and material values have nothing
 between them and are recorded as one indirect draw. Measured from a spawn on mp_la: the shadow and depth passes went from
 1,025 draws to 72 recorded, the whole frame from 2,135 to 865, and index buffer bindings from about 900 to 15.
-`r_vkModelInstancing 0` draws static models one at a time. Not measured on a graphics card yet. What still splits the
-colour passes is the textures bound between draws.
+`r_vkModelInstancing 0` draws static models one at a time. Not measured on a graphics card yet.
+
+**P0227, every texture within reach** (`enhanced/gfx_vk/dxbc_spirv.cpp`, `vk_draw.cpp`, `vk_pipeline.cpp`; Vulkan). The
+original binds a material's textures and values before each draw, so two objects with different materials are never one
+command. Now every image has a place in one array, bound once, and a draw's record says where its textures, samplers and
+material values are; the shaders look them up themselves. What still separates draws is a different shader or drawing state,
+or a buffer. Measured on mp_la from a spawn: 1,782 draws are 365 recorded commands. The picture is the same as with it off.
+`r_vkAllResources 0` goes back to binding everything (and draws models one at a time). A graphics card without descriptor
+indexing keeps P0226's way. Not measured on a graphics card yet.
+
+**P0228, Vulkan on Intel, and a renderer that stops** (`enhanced/gfx_vk/vk_context.cpp`, `vk_draw.cpp`, `vk_device.cpp`,
+`rb_backend.cpp`, `enhanced/qcommon/renderer_choice.cpp`). On an Intel Arc laptop (Windows driver 101.9261) the device was
+lost in the first frames. That driver has been seen to lose what is sent as pushed descriptors, which every draw and the
+two compute steps used; they use ordinary descriptor sets now, each written once. (The likely cause: to be confirmed on that
+laptop.) When a driver does stop, the log says which call found out, in which frame, and what the driver reports
+(`VK_EXT_device_fault`); a message says so and the game closes, instead of running on behind a dead picture. A renderer
+counts as working only when its frames reached the screen, so one that stopped at the start is passed over at the next.
+
+**P0229, Direct3D 12 clears** (`enhanced/gfx_dx12/dx_resources.cpp`). Render targets are made with the value they are cleared
+to (zeros), without which the driver can't clear them its fast way.
+
+**P0231, a closed game goes away** (`enhanced/win32/win_quit.cpp`). The original ends with `ExitProcess`, which unloads
+every DLL after killing the threads that may hold their locks; a process could stay behind without a window, spinning on a
+core. The exe's `ExitProcess` is `TerminateProcess` now, after the game's own shutdown as before, and a game whose window is
+closed while its frame is stuck ends after 20 seconds.
+
+**P0230, replacements that were skipped** (`tools/build_recon.py`). The optimizer built some of the original's functions into
+their callers in the same file, so an enhanced version of such a function was never reached from there: the console opened
+but was never drawn. A function with a replacement is now kept out of its callers.
 
 **P0225, sharp textures (B1360, B1361)** (`enhanced/include/enhanced/gfx_vk/state_tables.h`, `enhanced/gfx_d3d/r_picmip.cpp`,
 every renderer). The original samples a texture twice along its slant at the default filtering setting and four times at
