@@ -3,6 +3,7 @@
 #define T6_SOURCE "gfx_d3d/rb_backend.cpp"
 #ifdef T6_STORE
 #include "gfx_d3d/r_store_local.h"
+#include "enhanced/gfx_vk/state_tables.h"
 
 // 1407309A0  gfx_d3d/rb_backend.cpp:3572 (CoDMPServer_PC 00A55290)
 // Original Store MP 1407309A0, ZM 14072E550, SP 1405D1780 (server RB_DrawTriangles_Internal 00A55290).
@@ -478,7 +479,7 @@ void R_DrawSurfsDepthOnly(const StoreCmdBufContext *context,const GfxDrawSurfLis
     }
 }
 
-// 14072AF10, ZM 140728AC0  gfx_d3d/rb_backend.cpp. Enhanced: P0115.
+// 14072AF10, ZM 140728AC0  gfx_d3d/rb_backend.cpp. Enhanced: P0115, P0225.
 void R_HW_ForceSamplerState(ID3D11DeviceContext *device,unsigned int samplerIndex,unsigned int samplerState) {
     ID3D11SamplerState **slot=&s_samplerStates[samplerState];
     if(*slot==nullptr) {
@@ -488,17 +489,13 @@ void R_HW_ForceSamplerState(ID3D11DeviceContext *device,unsigned int samplerInde
         if(quality<0||quality>2){
             quality=2;
         }
-        unsigned int filter=((samplerState>>4)&1u)+((samplerState&7u)+static_cast<unsigned>(quality)*6u)*2u;
-        if(filter>35u){
-            filter=35u;
-        }
         D3D11_SAMPLER_DESC desc={};
-        desc.Filter=s_samplerFilterTable[filter];
+        desc.Filter=gfx::SamplerFilter(static_cast<unsigned>(quality),samplerState);
         desc.AddressU=s_samplerAddressTable[(samplerState>>5)&1u];
         desc.AddressV=s_samplerAddressTable[(samplerState>>6)&1u];
         desc.AddressW=s_samplerAddressTable[(samplerState>>7)&1u];
         desc.MipLODBias=0.0f;
-        desc.MaxAnisotropy=1u<<(static_cast<unsigned>(quality)&0x1fu);
+        desc.MaxAnisotropy=gfx::MAX_ANISOTROPY[quality];  // P0225 (B1360): 16, not 1 << quality
         desc.ComparisonFunc=5;   // D3D11_COMPARISON_GREATER (unused without a comparison filter)
         desc.MinLOD=-3.402823466e+38f;
         desc.MaxLOD=3.402823466e+38f;

@@ -8,7 +8,7 @@
 
 // 14073BBA0, Vulkan: a streamed image that lost its pixels shares the fallback's texture, with a reference of its own
 // (the faithful function AddRefs the fallback's view).
-void Image_ReleaseStreamed(GfxImage *image)
+void R_DelayLoadImage(GfxImage *image)
 {
     if(!image->delayLoadPixels){
         return;
@@ -29,9 +29,9 @@ void Image_ReleaseStreamed(GfxImage *image)
             }
             Sleep(0);
         }
-        bool kept=Image_ReleaseStreamedResources(image);
+        bool loaded=Image_LoadStreamed(image);
         __sync_sub_and_fetch(&s_streamLockCount,1);
-        if(!kept&&image->mapType==3){
+        if(!loaded&&image->mapType==3){
             GfxImage *fallback=store_whiteImage;
             if(image->semantic==5){
                 fallback=store_identityNormalMapImage;

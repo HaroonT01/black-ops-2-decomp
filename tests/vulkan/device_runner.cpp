@@ -652,14 +652,20 @@ static void RunSamplers(Device *device)
 		&& info.addressModeU == VK_SAMPLER_ADDRESS_MODE_REPEAT && !info.compareEnable, "state 0: point everywhere, wrapping");
 	DescribeSampler(device, 0, 0x10, &info);
 	Check(info.magFilter == VK_FILTER_NEAREST && info.mipmapMode == VK_SAMPLER_MIPMAP_MODE_LINEAR, "bit 4: linear between mips");
-	DescribeSampler(device, 1, 0x02, &info);
-	Check(SamplerFilter(1, 0x02) == 0x14 && info.magFilter == VK_FILTER_LINEAR && info.minFilter == VK_FILTER_LINEAR
+	DescribeSampler(device, 0, 0x02, &info);
+	Check(SamplerFilter(0, 0x02) == 0x14 && info.magFilter == VK_FILTER_LINEAR && info.minFilter == VK_FILTER_LINEAR
 		&& info.mipmapMode == VK_SAMPLER_MIPMAP_MODE_NEAREST && !info.anisotropyEnable, "filter 2: bilinear (D3D11 0x14)");
 	DescribeSampler(device, 2, 0x13, &info);
 	const bool anisotropic = SamplerFilter(2, 0x13) == 0x55 && info.magFilter == VK_FILTER_LINEAR && info.mipmapMode == VK_SAMPLER_MIPMAP_MODE_LINEAR
-		&& (device->samplerAnisotropy ? info.anisotropyEnable && info.maxAnisotropy == std::min(4.0f, device->properties.limits.maxSamplerAnisotropy)
+		&& (device->samplerAnisotropy ? info.anisotropyEnable && info.maxAnisotropy == std::min(16.0f, device->properties.limits.maxSamplerAnisotropy)
 			: !info.anisotropyEnable);
-	Check(anisotropic, "filter 3 at quality 2: anisotropic, 4x (D3D11 0x55)");
+	Check(anisotropic, "filter 3 at quality 2: anisotropic, 16x (D3D11 0x55, P0225)");
+	VkSamplerCreateInfo medium;
+	bool same = true;
+	for (uint32_t s = 0; s < SAMPLER_STATES; ++s)
+		same &= GetSampler(table, 1, s) == GetSampler(table, 2, s);
+	DescribeSampler(device, 1, 0x02, &medium);
+	Check(same && medium.mipmapMode == VK_SAMPLER_MIPMAP_MODE_LINEAR, "Medium quality is High's, blended between mips (P0225)");
 	DescribeSampler(device, 0, 0x05, &info);
 	Check(SamplerFilter(0, 0x05) == 0x95 && info.compareEnable && info.compareOp == VK_COMPARE_OP_GREATER && info.magFilter == VK_FILTER_LINEAR,
 		"filter 5: the shadow comparison, GREATER (D3D11 0x95)");

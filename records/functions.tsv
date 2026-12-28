@@ -844,7 +844,7 @@ t6sp_msstore	1405DE830	matches	src/gfx_d3d/r_image_prog.cpp	Image_AllocProg; the
 t6sp_msstore	1405DE8C0	matches	src/gfx_d3d/r_image_create.cpp	Image_Create2DTexture_PC; the same code as Store MP 14073B7D0 (tools/match/twins.py)
 t6sp_msstore	1405DEA80	matches	src/gfx_d3d/r_image_create.cpp	Image_Create3DTexture_PC; the same code as Store MP 14073B990 (tools/match/twins.py)
 t6sp_msstore	1405DEB90	matches	src/gfx_d3d/r_image_create.cpp	Image_CreateCubeTexture_PC; the same code as Store MP 14073BAA0 (tools/match/twins.py)
-t6sp_msstore	1405DEC90	matches	src/gfx_d3d/r_image_store.cpp	Image_ReleaseStreamed; the same code as Store MP 14073BBA0 (tools/match/twins.py)
+t6sp_msstore	1405DEC90	matches	src/gfx_d3d/r_image_store.cpp	R_DelayLoadImage; the same code as Store MP 14073BBA0 (tools/match/twins.py)
 t6sp_msstore	1405DF130	matches	src/gfx_d3d/r_image_store.cpp	Image_Register_FastFile (server 00A614A0); the same code as Store MP 14073C040 (tools/match/twins.py)
 t6sp_msstore	1405DF150	matches	src/gfx_d3d/r_image_store.cpp	Image_Register (server 00A614D0); the same code as Store MP 14073C060 (tools/match/twins.py)
 t6sp_msstore	1405DF580	matches	src/gfx_d3d/r_buffer_store.cpp	Load_IndexBuffer; the same code as Store MP 140738A80 (tools/match/twins.py)
@@ -2163,7 +2163,7 @@ t6mp_msstore	14072F570	matches	src/gfx_d3d/rb_backend_store.cpp	RB_SetGammaRamp 
 t6mp_msstore	140731C40	matches	src/gfx_d3d/rb_backend_store.cpp	RB_PCCopyImageGenMIPCmd (server 00A56310); verified by tests/differential/test_r_state.py
 t6mp_msstore	1407366F0	matches	src/gfx_d3d/rb_backend_store.cpp	RB_CallExecuteRenderCommands (server 00A5AB50); verified by tests/differential/test_r_state.py
 t6mp_msstore	140736950	matches	src/gfx_d3d/rb_backend_store.cpp	RB_RenderThreadFrame; verified by tests/differential/test_r_state.py
-t6mp_msstore	14073BBA0	matches	src/gfx_d3d/r_image_store.cpp	Image_ReleaseStreamed; verified by tests/differential/test_r_state.py
+t6mp_msstore	14073BBA0	matches	src/gfx_d3d/r_image_store.cpp	R_DelayLoadImage; verified by tests/differential/test_r_state.py
 t6mp_msstore	14073CC00	matches	src/gfx_d3d/r_screenshot_store.cpp	R_GetBackBufferData (server 00A641A0); verified by tests/differential/test_r_state.py
 t6mp_msstore	14073CEB0	matches	src/gfx_d3d/r_screenshot_store.cpp	R_TakeResampledScreenshot; verified by tests/differential/test_r_state.py
 t6mp_msstore	14073EA00	matches	src/gfx_d3d/r_workercmds_store.cpp	r_draw_lit_static_modelCallback (server 00A67F70); verified by tests/differential/test_r_state.py
@@ -3664,7 +3664,7 @@ t6zm_msstore	140739270	matches	src/gfx_d3d/r_image_prog.cpp	Image_AllocProg; the
 t6zm_msstore	140739300	matches	src/gfx_d3d/r_image_create.cpp	Image_Create2DTexture_PC; the same code as Store MP 14073B7D0 (tools/match/twins.py)
 t6zm_msstore	1407394C0	matches	src/gfx_d3d/r_image_create.cpp	Image_Create3DTexture_PC; the same code as Store MP 14073B990 (tools/match/twins.py)
 t6zm_msstore	1407395D0	matches	src/gfx_d3d/r_image_create.cpp	Image_CreateCubeTexture_PC; the same code as Store MP 14073BAA0 (tools/match/twins.py)
-t6zm_msstore	1407396D0	matches	src/gfx_d3d/r_image_store.cpp	Image_ReleaseStreamed; the same code as Store MP 14073BBA0 (tools/match/twins.py)
+t6zm_msstore	1407396D0	matches	src/gfx_d3d/r_image_store.cpp	R_DelayLoadImage; the same code as Store MP 14073BBA0 (tools/match/twins.py)
 t6zm_msstore	140739B70	matches	src/gfx_d3d/r_image_store.cpp	Image_Register_FastFile (server 00A614A0); the same code as Store MP 14073C040 (tools/match/twins.py)
 t6zm_msstore	140739B90	matches	src/gfx_d3d/r_image_store.cpp	Image_Register (server 00A614D0); the same code as Store MP 14073C060 (tools/match/twins.py)
 t6zm_msstore	140739FF0	matches	src/gfx_d3d/r_qrcode_store.cpp	R_QRCode_SetupBackendData (server 00A630C0); the same code as Store MP 14073C4C0 (tools/match/twins.py)

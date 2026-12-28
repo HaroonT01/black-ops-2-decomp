@@ -1933,7 +1933,7 @@ void RB_SetGammaRamp();
 void RB_PCCopyImageGenMIPCmd(GfxRenderCommandExecState *execState);
 void RB_CallExecuteRenderCommands();
 void RB_RenderThreadFrame();
-void Image_ReleaseStreamed(GfxImage *image);
+void R_DelayLoadImage(GfxImage *image);
 bool R_GetBackBufferData(int x,int y,int width,int height,int bytesPerPixel,unsigned char *buffer);
 unsigned char *R_TakeResampledScreenshot(int width,int height,int bytesPerPixel,int headerSize);
 int r_draw_lit_static_modelCallback(jqBatch *batch,DrawLitWorkerCmd *inData);

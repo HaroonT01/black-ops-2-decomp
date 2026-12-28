@@ -47,6 +47,15 @@ model for a simpler version, and stops drawing a prop, at a distance that follow
 distances are for 720 lines, and the wider view of `cg_fovScale` brings them closer. Now a model changes when it is as small
 in pixels as it was then, and `r_lodDistance` (2 by default, 0.5 to 8, kept in `t6_enhanced.cfg`) moves that further out.
 
+**P0225, sharp textures (B1360, B1361)** (`enhanced/include/enhanced/gfx_vk/state_tables.h`, `enhanced/gfx_d3d/r_picmip.cpp`,
+every renderer). The original samples a texture twice along its slant at the default filtering setting and four times at
+most, so a floor or wall seen at an angle is blurred a few steps away and sharpens as you walk up to it. Medium and High are
+both 16 now (a player's saved settings have Medium, the original's default, in them); Low is the original's. Automatic
+texture quality no longer asks DirectDraw 7 how much memory the graphics card has: it is full size.
+
+The PC game doesn't stream textures during play. Every image is read from its `.ipak` once, at the end of loading a level
+(`R_DelayLoadImage`, which the zone loader calls for each), and stays until the level is left.
+
 **P0192, the field of view scale stays** (`enhanced/cgame_mp/cg_dual_play.cpp`). The original put `cg_fovScale` back to 1,
 and the grenade icons' sizes to their defaults, every time the client game started (B0409), so the scale set in the menu
 was lost and the enhanced default (P0018) never seen. Now only the two-players-on-one-screen picture changes them, while

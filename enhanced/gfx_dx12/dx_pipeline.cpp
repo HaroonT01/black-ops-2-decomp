@@ -122,7 +122,7 @@ void DescribeSampler(uint32_t quality, uint32_t samplerState, D3D12_SAMPLER_DESC
 	info->AddressU = address[(samplerState >> 5) & 1];
 	info->AddressV = address[(samplerState >> 6) & 1];
 	info->AddressW = address[(samplerState >> 7) & 1];
-	info->MaxAnisotropy = info->Filter & FILTER_ANISOTROPIC ? 1u << quality : 1u;
+	info->MaxAnisotropy = info->Filter & FILTER_ANISOTROPIC ? MAX_ANISOTROPY[quality] : 1u;
 	// the shadow maps' comparison, the engine's depth being reversed
 	info->ComparisonFunc = info->Filter & FILTER_COMPARISON ? D3D12_COMPARISON_FUNC_GREATER : D3D12_COMPARISON_FUNC_NEVER;
 	info->MaxLOD = D3D12_FLOAT32_MAX;

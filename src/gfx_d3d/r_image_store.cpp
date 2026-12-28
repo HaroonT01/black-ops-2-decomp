@@ -6,7 +6,7 @@
 #include "gfx_d3d/r_store_local.h"
 
 // 14073BBA0  gfx_d3d/r_image.cpp (not in the server under this name; file inferred: with the server's Image_Release (r_image.cpp:339))
-void Image_ReleaseStreamed(GfxImage *image)
+void R_DelayLoadImage(GfxImage *image)
 {
     if(!image->delayLoadPixels){
         return;
@@ -27,9 +27,9 @@ void Image_ReleaseStreamed(GfxImage *image)
             }
             Sleep(0);
         }
-        bool kept=Image_ReleaseStreamedResources(image);
+        bool loaded=Image_LoadStreamed(image);
         __sync_sub_and_fetch(&s_streamLockCount,1);
-        if(!kept&&image->mapType==3){
+        if(!loaded&&image->mapType==3){
             GfxImage *fallback=store_whiteImage;
             if(image->semantic==5){
                 fallback=store_identityNormalMapImage;
