@@ -1,6 +1,6 @@
 // The rewritten mixer (enhanced/sound/sound_mixer.cpp) beside the original's code, both run natively: the exe's image is
 // mapped where it was linked, its few calls outside go to stand-ins, and both mix the same voices and parameters.
-// argv[1]: the image as loaded, t6mp_msstore. x86-64 Linux; built without PIE, so that the exe's addresses are free.
+// argv[1]: the image as loaded; argv[2]: whose. x86-64 Linux; built without PIE, so that the exe's addresses are free.
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -29,6 +29,20 @@ static float WIN64 Cosine(float a) { return cosf(a); }
 static __m128 WIN64 SineAndCosine(float a) { return _mm_setr_ps(sinf(a), cosf(a), 0, 0); }
 static int WIN64 Counter(long long *p) { *p = 0; return 1; }
 
+struct Build
+{
+	const char *name;
+	unsigned voice, reverb, master;                   // what is compared
+	unsigned set, copy, counter;                      // imports' slots
+	unsigned sineAndCosine, cosine, power, logarithm;  // the CRT's
+};
+static const Build BUILDS[] = {
+	{"t6mp_msstore", 0x3E77F0, 0x5705F0, 0x3E5BD0, 0x8A79E0, 0x8A7A60, 0x8A7208, 0x890D60, 0x870BC2, 0x892CF0, 0x892CE4},
+	{"t6zm_msstore", 0x3E79C0, 0x571950, 0x3E5DA0, 0x8A59E0, 0x8A5A60, 0x8A5208, 0x88E850, 0x86E6B2, 0x8907E0, 0x8907D4},
+	{"t6sp_msstore", 0x325870, 0x4FA500, 0x323C70, 0x7389D0, 0x738988, 0x7381D0, 0x723B10, 0x703A76, 0x724DC0, 0x724DB4},
+};
+static Build s_build;
+
 template <class F>
 static void Slot(unsigned at, F *function)  // an import's
 {
@@ -45,26 +59,29 @@ static void Instead(unsigned at, F *function)  // mov rax, function; jmp rax
 	EXE[at + 11] = 0xE0;
 }
 
-static void Load(const char *path)
+static void Load(const char *path, const char *name)
 {
+	for (const Build &build : BUILDS)
+		if (!strcmp(build.name, name))
+			s_build = build;
 	if (mmap(EXE, 0x5000000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != EXE)
 		exit(3);
 	FILE *file = fopen(path, "rb");
-	if (!file || fread(EXE, 1, 0x5000000, file) < 0xA00000)
+	if (!file || fread(EXE, 1, 0x5000000, file) < 0x800000 || !s_build.name)
 		exit(3);
 	fclose(file);
-	Slot(0x8A79E0, Set);
-	Slot(0x8A7A60, Copy);
-	Slot(0x8A7208, Counter);
-	Instead(0x890D60, SineAndCosine);
-	Instead(0x870BC2, Cosine);
-	Instead(0x892CF0, Power);
-	Instead(0x892CE4, Log10);
+	Slot(s_build.set, Set);
+	Slot(s_build.copy, Copy);
+	Slot(s_build.counter, Counter);
+	Instead(s_build.sineAndCosine, SineAndCosine);
+	Instead(s_build.cosine, Cosine);
+	Instead(s_build.power, Power);
+	Instead(s_build.logarithm, Log10);
 	alignas(64) static byte teb[4096];
 	syscall(SYS_arch_prctl, ARCH_SET_GS, teb);
 }
 
-typedef int(WIN64 *VoiceMix)(void *, const void *, float *, short *);                              // 1403E77F0
+typedef int(WIN64 *VoiceMix)(void *, const void *, float *, short *);                              // Store MP 1403E77F0
 typedef void(WIN64 *Reverb)(void *, void *, void *, int, float *, float *, float *, float *);      // 1405705F0
 typedef void(WIN64 *Master)(float *, float *, float *, float *, void *, void *, void *);           // 1403E5BD0
 
@@ -164,10 +181,10 @@ static std::vector<float> Theirs(int blocks)
 		Feed(0);
 		memset(mix, 0, sizeof(mix));
 		for (int i = 0; i < VOICES; ++i)
-			reinterpret_cast<VoiceMix>(EXE + 0x3E77F0)(&s_voices[0][i], &s_params[i], mix, s_rings[0][i]);
-		reinterpret_cast<Reverb>(EXE + 0x5705F0)(&s_snapshot, reverb, lines, BLOCK, mix, mix + BLOCK, mix + 4 * BLOCK, mix + 5 * BLOCK);
+			reinterpret_cast<VoiceMix>(EXE + s_build.voice)(&s_voices[0][i], &s_params[i], mix, s_rings[0][i]);
+		reinterpret_cast<Reverb>(EXE + s_build.reverb)(&s_snapshot, reverb, lines, BLOCK, mix, mix + BLOCK, mix + 4 * BLOCK, mix + 5 * BLOCK);
 		float out[BLOCK * SOUND_CHANNELS];
-		reinterpret_cast<Master>(EXE + 0x3E5BD0)(mix, out, planar, scratch, &s_snapshot, master, more);
+		reinterpret_cast<Master>(EXE + s_build.master)(mix, out, planar, scratch, &s_snapshot, master, more);
 		all.insert(all.end(), out, out + BLOCK * SOUND_CHANNELS);
 	}
 	return all;
@@ -205,7 +222,7 @@ static double Dirt(const std::vector<float> &sound, double hz)
 
 int main(int, char **argv)
 {
-	Load(argv[1]);
+	Load(argv[1], argv[2]);
 	char what[80];
 	for (int kind = 0; kind < 4; ++kind)
 	{

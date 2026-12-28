@@ -16,12 +16,12 @@ import unicorn.x86_const as X
 
 import symbols
 
-BUILDS = ["t6mp_msstore", "t6zm_msstore"]
+BUILDS = ["t6mp_msstore", "t6zm_msstore", "t6sp_msstore"]
 PATCH = "P0221"
 
 
 def check_against_the_original(ctx):
-    if ctx.build != BUILDS[0] or platform.system() != "Linux" or platform.machine() != "x86_64":
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
         return
     root = Path(__file__).resolve().parents[2]
     with tempfile.TemporaryDirectory() as tmp:
@@ -30,7 +30,7 @@ def check_against_the_original(ctx):
         subprocess.run([os.environ.get("CXX", "clang++"), "-std=c++17", "-O2", "-no-pie", "-DT6_STORE", "-ffp-contract=off",
                         "-fno-strict-aliasing", "-I", root, "-I", root / "enhanced/include",
                         root / "tests/enhanced/sound_mixer_host.cpp", root / "enhanced/sound/sound_mixer.cpp", "-o", exe], check=True)
-        result = subprocess.run([exe, image], capture_output=True, text=True)
+        result = subprocess.run([exe, image, ctx.build], capture_output=True, text=True)
         assert result.returncode == 0, f"{result.returncode}\n{result.stdout[-3000:]}"
 
 
@@ -91,8 +91,9 @@ def check_thread(ctx):
         f"api-ms-win-crt-math-l1-1-0.dll!{n}f": (single(f), 2) for n, f in (
             ("pow", lambda a, b: a ** b), ("sin", lambda a, b: math.sin(a)), ("cos", lambda a, b: math.cos(a)),
             ("log10", lambda a, b: math.log10(a)))}})
-    fakes = ctx.hooks({"SD_DecodersUpdate": log("decoders"), "SD_VoicesUpdate": log("voices"), "SD_VoiceFinish": finish,
-                       "SD_RecordMix": log("record"), "SND_PossiblyUpdate": log("update"), "VCS_AudioCallback": log("chat")})
+    named = {"SD_DecodersUpdate": log("decoders"), "SD_VoicesUpdate": log("voices"), "SD_VoiceFinish": finish,
+             "SD_RecordMix": log("record"), "SND_PossiblyUpdate": log("update"), "VCS_AudioCallback": log("chat")}
+    fakes = ctx.hooks({n: f for n, f in named.items() if symbols.resolve(ctx.build, n)})
 
     def setup(w):
         params = [w.alloc(struct.pack("<2f", 48000, 1).ljust(0x200, b"\0")) for _ in range(2)]
@@ -114,7 +115,7 @@ def check_thread(ctx):
     word = lambda at: struct.unpack("<i", b"".join(got[2].get(at + i, b"\0") for i in range(4)))[0]
     assert waits == [24] * 5, waits
     assert (count("decoders"), count("voices"), word(submitted)) == (blocks, blocks, blocks), calls[:8]
-    assert count("record") == blocks // 4 and count("update") == blocks // 16 and count("finish") == 1, calls
+    assert count("record") == (0 if ctx.build == "t6sp_msstore" else blocks // 4) and count("update") == blocks // 16 and count("finish") == 1, calls
     assert [c[1] for c in calls if c[0] == "finish"] == [voices + 3 * 0x1A8]
     assert all(c[2:] == (256, 2) for c in calls if c[0] == "chat"), calls
     assert word(exit_) == 1 and word(used) == 1, (word(exit_), word(used))
