@@ -88,3 +88,4 @@ reviewed	inflate	only its jump table
 reviewed	Dvar_RegisterVariant	enhanced/campaign/dvar_sp.cpp is written from this function
 reviewed	Com_ShutdownDynamicMemorySystems	enhanced/gfx_vk/dynamic_memory.cpp follows this function too: one gump slot, no theater
 reviewed	SD_MixThread	no film recorder (left out here) and no timing; what it mixes with is compiled otherwise in places and runs beside the rewritten mixer in tests/enhanced/test_sound_mixer.py
+reviewed	CG_ProcessSnapshots	enhanced/cgame_mp/cg_exact_time.cpp has the campaign's own: cg_t laid out otherwise, no theater, no damage time

@@ -9,8 +9,7 @@
 //   time, as the server will: the impacts and tracers of a shot shown before its step is over are the server's.
 // - The view looks where the newest frame looks, also in the frame a step ends with the angles of an earlier shot, and in
 //   a frame too soon after the last for a command of its own.
-// And what is drawn has the frame's exact time (P0237; enhanced/exact_time.h), which starts here: this runs once a frame,
-// after the snapshots have been read and before anything is placed.
+// And one's own player is drawn at the frame's exact time (P0237; enhanced/exact_time.h).
 #define T6_ASSERT_DIR "c:\\t6\\code\\src\\cgame_mp\\"
 #define T6_ASSERT_FILE T6_ASSERT_DIR "cg_predict_mp.cpp"
 #define T6_SOURCE "cgame_mp/cg_predict_mp.cpp"
@@ -22,7 +21,6 @@
 #include "demo/demo.h"
 #include "enhanced/exact_time.h"
 #include "enhanced/fixed_movement.h"
-#include "qcommon/threads.h"
 #include "universal/dvar.h"
 
 #include <math.h>
@@ -104,54 +102,37 @@ static float ShortAngleDelta(int to, int from)
 }
 
 // ---- the frame's exact time (P0237) ----------------------------------------------------------------------------------
-static ExactClock s_drawnClock, s_commandClock;
-static float s_drawnOffset;
-static const dvar_t *cg_exactTime;
+static ExactClock s_commandClock;
 
-bool CG_ExactTime()
+// One's own player: from the newest command's time, a whole millisecond, on by as much of the next one's movement as the
+// frame is past it (or back, when it is before). Pmove makes that one too, so walls, steps, crouching and raising the
+// sights are in it; its state is thrown away, and the steps go on from their own.
+static void MoveToExactTime(const pmove_t *pm, const usercmd_s *newest)
 {
-	if (!cg_exactTime)
-		cg_exactTime = _Dvar_RegisterBool("cg_exactTime", true, DVAR_ARCHIVE,
-		                                  "Draw motion at the frame's exact time instead of the last whole millisecond");
-	return Dvar_GetBool(cg_exactTime);
-}
-
-float CG_DrawnOffset(int atTime)
-{
-	return s_drawnOffset != 0.0f && cgArray && atTime == cgArray->time && Sys_IsMainThread() ? s_drawnOffset : 0.0f;
-}
-
-void CG_DrawnOffsetDone()
-{
-	s_drawnOffset = 0.0f;
-}
-
-// Everything between two snapshots follows frameInterpolation: CG_ProcessSnapshots 14015DD00's, with the offset.
-static void DrawAtExactTime(cg_t *cg)
-{
-	s_drawnOffset = CG_ExactTime() ? s_drawnClock.Frame(cg->time) : 0.0f;
-	if (s_drawnOffset == 0.0f || !cg->snap || !cg->nextSnap)
-		return;
-	const int between = cg->nextSnap->serverTime - cg->snap->serverTime;
-	if (between <= 0)
-		return;
-	const float whole = (float)(cg->time - cg->snap->serverTime) / (float)between;
-	if (whole < 0.0f || whole > 1.0f)
-		return;
-	const float exact = ((float)(cg->time - cg->snap->serverTime) + s_drawnOffset) / (float)between;
-	cg->frameInterpolation = exact < 0.0f ? 0.0f : exact > 1.0f ? 1.0f : exact;
-}
-
-// One's own player: from the newest command's time, a whole millisecond, along its velocity. Pmove has already taken what
-// a wall or the floor stops out of that. The steps go on from their own state, which this leaves alone.
-static void MoveToExactTime(playerState_s *ps, const usercmd_s *newest)
-{
+	static playerState_s s_ahead;
+	static pmove_t s_pmove;
+	playerState_s *ps = pm->ps;
 	const float offset = CG_ExactTime() ? s_commandClock.Frame(newest->serverTime) : 0.0f;
 	if (offset == 0.0f || ps->pm_type != 0 || (ps->pm_flags & PMF_FROZEN) != 0 || (ps->eFlags & EF_VEHICLE_DRIVER) != 0 ||
 	    (ps->linkFlags & 4) != 0)
 		return;
+	memcpy(&s_ahead, ps, sizeof(s_ahead));
+	memcpy(&s_pmove, pm, sizeof(s_pmove));
+	s_pmove.ps = &s_ahead;
+	s_pmove.oldcmd = pm->cmd;
+	s_pmove.cmd.serverTime = ps->commandTime + 1;
+	Pmove(&s_pmove);
+	const auto part = [&](float &now, float ahead, float most) {
+		const float moved = ahead - now;
+		if (moved < most && moved > -most)  // a step up a stair, a landing or a teleport is not half made
+			now += moved * offset;
+	};
 	for (int i = 0; i < 3; ++i)
-		ps->origin.v[i] += ps->velocity.v[i] * offset * 0.001f;
+		part(ps->origin.v[i], s_ahead.origin.v[i], 3.0f);
+	part(ps->viewHeightCurrent, s_ahead.viewHeightCurrent, 3.0f);
+	part(ps->leanf, s_ahead.leanf, 0.1f);
+	part(ps->fWeaponPosFrac, s_ahead.fWeaponPosFrac, 0.1f);
+	ps->fWeaponPosFrac = ps->fWeaponPosFrac < 0.0f ? 0.0f : ps->fWeaponPosFrac > 1.0f ? 1.0f : ps->fWeaponPosFrac;
 }
 
 // Turns the predicted view from the last command run to the newest frame's angles, when the view is the command's (dead,
@@ -179,7 +160,6 @@ static void LookAtNewestAngles(playerState_s *ps, const usercmd_s *run)
 void CG_PredictPlayerState_Internal(LocalClientNum_t localClientNum)
 {
 	cg_t *cg = cgArray;
-	DrawAtExactTime(cg);
 	const bool fixed = CL_FixedMovement();
 	const bool hadStep = fixed && s_stepValid;
 	const int oldStepTime = s_stepState.commandTime;
@@ -326,7 +306,7 @@ void CG_PredictPlayerState_Internal(LocalClientNum_t localClientNum)
 	    && (predicted->eFlags & EF_VEHICLE_DRIVER) == 0)
 		LookAtNewestAngles(predicted, run);
 	if (fixed && run && !CG_Vehicle_UsingVehicle(localClientNum, snapPs->clientNum))
-		MoveToExactTime(predicted, &latestCmd);
+		MoveToExactTime(pm, &latestCmd);
 	if (fixed && run && CL_HasPartialStep())
 		predicted->commandTime = CL_StepTime(predicted->commandTime);
 

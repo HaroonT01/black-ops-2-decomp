@@ -14,11 +14,12 @@ import struct
 from unicorn import x86_const as x86
 
 import test_cg_predict_mp as P
+import test_cg_snapshot_mp as N
 import test_fixed_movement as F
 from test_bg_weapons_view_parts import sinf
 from test_framepace import _map
 
-BUILDS = ["t6mp_msstore", "t6zm_msstore"]
+BUILDS = ["t6mp_msstore", "t6zm_msstore", "t6sp_msstore"]
 PATCH = "P0237"
 FREQUENCY = 10_000_000
 BETWEEN, PATH, OUT = 0x48084, P.OBJECTS + 0x13E000, P.OBJECTS + 0x13E100
@@ -46,11 +47,43 @@ class Exact(F.Game):
             first = self.start + (now - self.start) // 50 * 50
             w.write(P.SNAP + 8, i32(first))
             w.write(P.NEXT + 8, i32(first + 50))
+            w.write(F.CG + 0x48088, i32(now - self.last))
+            w.write(F.CL + 0x70, i32(now) + i32(0) + i32(0))
+            w.write(self.va("cg_itemLocalClientNum"), i32(0))
+            w.write(PATH, bytes(0x90))
+            w.u64(PATH, PATH + 0x80)
+            w.write(PATH + 0x88, b"\1\0")
             self.first = first
         return run
 
     def fakes(self):
-        return dict(super().fakes(), Sys_IsMainThread=lambda mu: 1)
+        return dict(super().fakes(), Sys_IsMainThread=lambda mu: 1, CG_ReadNextSnapshot=lambda mu: 0, CG_BuildItemList=lambda mu: 0,
+                    XAnimUpdateOldTime=self.animate, XAnimUpdateTimeAndNotetrack=lambda mu: 0)
+
+    def animate(self, mu):
+        self.passed = struct.unpack("<f", struct.pack("<I", mu.reg_read(x86.UC_X86_REG_XMM3) & 0xFFFFFFFF))[0]
+        return 0
+
+    def pmove(self, mu):
+        """The movement made past the frame's millisecond is no step of the player's."""
+        ran = self.ran
+        if P.rd(mu, self.m._arg(mu, 0, "q"), "<Q") != F.PS:
+            self.ran = []
+        super().pmove(mu)
+        self.ran = ran
+        return 0
+
+    def frame(self, now):
+        self.call("CG_ProcessSnapshots", now)
+        super().frame(now)
+
+    def call_with(self, name, now, args):
+        fakes = self.ctx.hooks({k: (lambda f: lambda mu: f(mu))(f) for k, f in self.fakes().items()})
+        got = self.m.call(self.fn(name), args, "void", self.setup(now), fakes, {})
+        for a, data in self.restore:
+            self.m.mu.mem_write(a, data)
+        assert not (isinstance(got[0], str) and got[0]), (name, got[0])
+        self.kept.update(got[2])
 
     def run_at(self, fps, length, clock=None):
         """[(the frame's exact ms, the game's, where the player is, the time between the snapshots)]"""
@@ -84,6 +117,8 @@ def runner(ctx):
 
 
 def check_motion_is_even(ctx):
+    if ctx.build == "t6sp_msstore":
+        return  # the campaign's client is laid out otherwise: check_off_is_the_original has it
     for fps in (144, 240, 700):
         frames = runner(ctx).run_at(fps, 450)[-int(fps * 0.3):]
         clock = spread([f[1] for f in frames])
@@ -94,6 +129,8 @@ def check_motion_is_even(ctx):
 
 
 def check_pause_and_jumps(ctx):
+    if ctx.build == "t6sp_msstore":
+        return  # the campaign's client is laid out otherwise: check_off_is_the_original has it
     # paused: after a frame or two nothing moves any more
     g = runner(ctx)
     frames = g.run_at(240, 160, clock=lambda n: 4 if n < 20 else 0)
@@ -137,6 +174,8 @@ KINDS = (3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 15)
 
 
 def check_paths(ctx):
+    if ctx.build == "t6sp_msstore":
+        return  # the campaign's client is laid out otherwise: check_off_is_the_original has it
     rnd = random.Random(1362)
     for kind in KINDS:
         for _ in range(12):
@@ -159,4 +198,50 @@ def check_paths(ctx):
     assert x(place(ctx, ctx.enhanced, straight, now, g, now)) == 100.0
 
 
-CHECKS = [check_motion_is_even, check_pause_and_jumps, check_paths]
+def check_animations(ctx):
+    """A client model's animations get the frames' real time: 1/240 of a second each, and in the end the game's."""
+    if ctx.build == "t6sp_msstore":
+        return
+    g = runner(ctx)
+    passed, whole = [], 0
+    base = g.frame
+
+    def frame(now):
+        nonlocal whole
+        g.call("CG_ProcessSnapshots", now)
+        whole = now - g.last
+        g.passed = None
+        g.call_with("DObjUpdateClientInfo", now, [PATH, ("f", whole * struct.unpack("<f", f32(0.001))[0]), 2])
+        passed.append((whole, g.passed * 1000))
+        base(now)
+    g.frame = frame
+    g.run_at(240, 450)
+    late = passed[40:]
+    assert max(abs(w - 1000 / 240) for w, _ in late) > 0.8 and max(abs(p - 1000 / 240) for _, p in late) < 0.25, late[:9]
+    assert abs(sum(w for w, _ in passed) - sum(p for _, p in passed)) < 1.6
+    # another time than the frame's is the caller's own
+    g.call("CG_ProcessSnapshots", g.last)
+    g.call_with("DObjUpdateClientInfo", g.last, [PATH, ("f", 0.05), 0])
+    assert abs(g.passed - 0.05) < 1e-9
+
+
+def check_off_is_the_original(ctx):
+    """cg_exactTime 0: every way through CG_ProcessSnapshots is the original's, in the campaign too."""
+    for p in N.params():
+        got = []
+        for fn in (ctx.original, ctx.enhanced):
+            hooks = ctx.hooks(dict(N.fakes(ctx.build), _Dvar_RegisterBool=lambda mu: F.DVAR))
+            base = N.setup(ctx.build, p)
+
+            def setup(w):
+                base(w)
+                w.write(F.DVAR + 0x18, i32(1))
+                w.write(F.DVAR + 0x20, b"\0")
+            r = ctx.m.call(fn("CG_ProcessSnapshots"), [0], "void", setup, hooks, {})
+            assert not (isinstance(r[0], str) and r[0]), (p, r[0])
+            game = {a: v for a, v in ctx.canon.writes(r[2]).items() if N.OBJECTS <= a < N.OBJECTS + 0x200000}
+            got.append((game, [x for x in r[3]]))
+        assert got[0] == got[1], (p, got)
+
+
+CHECKS = [check_motion_is_even, check_pause_and_jumps, check_paths, check_animations, check_off_is_the_original]

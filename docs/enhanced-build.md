@@ -370,14 +370,18 @@ or too little from one frame to the next; above 1000 FPS most frames showed noth
 are, since the server, fire rates, scripts and films count in them. Kept beside them is how far each frame really is from
 its millisecond, on the performance counter, and the picture is made for that moment:
 
-- **Other players, vehicles, anything the server sends** are placed between two snapshots at the exact time.
-- **One's own player** goes on along its velocity from the newest whole millisecond, up to 1.5 ms. The steps of P0095, what
-  is sent and what is hit know nothing of it.
+- **Other players, vehicles, anything the server sends** are placed between two snapshots at the exact time. In the
+  campaign one's own player is too, since the campaign takes it from the snapshots.
+- **One's own player** goes on from the newest whole millisecond by its share of the next one, which Pmove makes on a copy:
+  walls, stairs, crouching and raising the sights are in it. The steps of P0095, what is sent and what is hit know
+  nothing of it.
+- **Animations** of players, objects and the gun advance by the frame's real time. They add up to the game's.
+- **The view's kick and the gun's movement** go on from their last whole step to the exact time.
 - **What flies or slides on a known path** is evaluated at the exact time while a frame is drawn, and only then.
 - **After a hitch, a kill cam or a map start** the exact clock starts again from the game's.
 
-Animations, effects, the gun's sway and the kick still advance by whole milliseconds. The campaign keeps the original's
-timing. `cg_exactTime 0` turns it off, to compare. With `com_submillisecondFrames 1` (P0006) frames above 1000 FPS now
+Particles, scrolling textures and slow camera effects (shakes, blur) still advance by whole milliseconds, and in the
+campaign the kick, the gun's sway and known paths do too. `cg_exactTime 0` turns it off, to compare. With `com_submillisecondFrames 1` (P0006) frames above 1000 FPS now
 show the world moving, not just the view.
 
 **P0094, a map's memory is given back (B0186).** When a map unloads the original releases its two vertex streams but not

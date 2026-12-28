@@ -12601,3 +12601,7 @@ t6zm_msstore	14040A7A0	matches	src/ui/ui_main_store.cpp	UI_GetMapLevelshot; test
 t6mp_msstore	14043A6D0	matches	src/ui/ui_utils_store.cpp	Int_Parse; tests/replay/verify_ui_int_parse.py
 t6zm_msstore	14043BA80	matches	src/ui/ui_utils_store.cpp	Int_Parse; tests/replay/verify_ui_int_parse.py
 t6sp_msstore	1403CDCD0	matches	src/ui/ui_utils_store.cpp	Int_Parse; tests/replay/verify_ui_int_parse.py
+t6mp_msstore	14015DD00	matches	src/cgame_mp/cg_snapshot_mp.cpp	CG_ProcessSnapshots; tests/differential/test_cg_snapshot_mp.py
+t6mp_msstore	1404A76F0	matches	src/xanim/xanim_update_store.cpp	DObjUpdateClientInfo; tests/differential/test_cg_snapshot_mp.py
+t6zm_msstore	140160E60	matches	src/cgame_mp/cg_snapshot_mp.cpp	CG_ProcessSnapshots; tests/differential/test_cg_snapshot_mp.py
+t6zm_msstore	1404A8380	matches	src/xanim/xanim_update_store.cpp	DObjUpdateClientInfo; tests/differential/test_cg_snapshot_mp.py

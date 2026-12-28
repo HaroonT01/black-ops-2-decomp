@@ -16,6 +16,7 @@ struct ExactClock
 	int time;          // the game's, the last frame
 	long long start;   // that frame's
 	float offset;      // how far after `time` it really was, in ms
+	float before;      // and the frame before that
 	bool running;
 
 	// The offset of the frame that has `now`; the same again however often one frame asks.
@@ -28,5 +29,8 @@ bool CG_ExactTime();
 // The milliseconds after cg->time that are being drawn; 0 outside the client's drawing, on other threads and when off.
 float CG_DrawnOffset(int atTime);
 
-// The drawing of a frame is over (enhanced/client_mp/cl_scrn_mp.cpp).
+// The time since the last frame, for `seconds` when that is cg->frametime; under the same conditions.
+float CG_DrawnFrametime(float seconds);
+
+// The drawing of a frame is over (enhanced/client_mp/cl_scrn_mp.cpp, enhanced/campaign/cl_scrn_sp.cpp).
 void CG_DrawnOffsetDone();
