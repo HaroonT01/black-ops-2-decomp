@@ -269,6 +269,13 @@ bool CreateDevice(Device *device, const Host *host)
 	if (FAILED(host->createDevice(device->adapter, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), reinterpret_cast<void **>(&device->handle))))
 		return Fail(device, "Direct3D 12: the device could not be made");
 	device->handle->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &device->options, sizeof(device->options));
+	device->allResources = device->options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2;
+	D3D12_INDIRECT_ARGUMENT_DESC argument = {};
+	argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+	const D3D12_COMMAND_SIGNATURE_DESC draws = {sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), 1, &argument, 0};
+	if (FAILED(device->handle->CreateCommandSignature(&draws, nullptr, __uuidof(ID3D12CommandSignature), reinterpret_cast<void **>(&device->drawIndexed))))
+		device->drawIndexed = nullptr;
+	device->useRecords = device->useIndirect = device->allResources;
 	BOOL tearing = FALSE;
 	const UINT ALLOW_TEARING = 0;
 	device->tearing = SUCCEEDED(device->factory->CheckFeatureSupport(ALLOW_TEARING, &tearing, sizeof(tearing))) && tearing;
@@ -302,6 +309,7 @@ void DestroyDevice(Device *device)
 	CloseEvents();
 	for (DescriptorHeap &heap : device->descriptors)
 		Release(heap.heap);
+	Release(device->drawIndexed);
 	Release(device->begin);
 	Release(device->end);
 	for (FrameSlot &slot : device->frames)

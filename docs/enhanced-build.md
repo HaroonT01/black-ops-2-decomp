@@ -64,6 +64,17 @@ or a buffer. Measured on mp_la from a spawn: 1,782 draws are 365 recorded comman
 `r_vkAllResources 0` goes back to binding everything (and draws models one at a time). A graphics card without descriptor
 indexing keeps P0226's way. Not measured on a graphics card yet.
 
+**P0234, every texture within reach in Direct3D 12** (`enhanced/gfx_dx12/dxbc_records.cpp`, `dx_pass.cpp`;
+docs/d3d12-renderer.md). P0226's and P0227's draw lists for the Direct3D 12 renderer: the game's shaders are rewritten as they
+load so that they find a draw's textures and values themselves, and draws with the same shaders and state go out as one
+command. Measured on mp_la from a spawn: 2,110 draws are about 395 recorded commands instead of 2,600. The picture is the same as with it off. `r_dxAllResources 0` goes back to
+binding everything for each draw. Not measured on a graphics card yet.
+
+**P0236, Direct3D 12 pipelines made while loading** (`enhanced/gfx_dx12/dx_warm.cpp`). The first frames of a match, and the
+first look at something new, waited for the driver to compile shaders. What was needed is kept in a file beside the DLL
+(`t6_enhanced_d3d12.pipelines`), and from the second time a map is played it is made during the loading screen, on a thread
+of its own. Not measured on a graphics card yet.
+
 `r_vkTest` finds what a graphics card draws wrong in Vulkan (P0233). Add the numbers up: 1 leaves the picture's targets
 uncompressed (chosen when the game starts), 2 waits for the graphics card after every submission, 4 puts a full barrier
 before every pass (its parts alone: 16 colour targets, 32 depth targets, 64 into targets and copies, 128 buffers), 8 clears targets with a draw instead of when the pass begins. 0, the default, is off.

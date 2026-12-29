@@ -12,6 +12,8 @@ namespace gfx {
 
 enum ContextKind : uint32_t { CONTEXT_IMMEDIATE, CONTEXT_DEFERRED };
 enum : uint32_t { RING_MAX_BUFFERS = 8, CONTEXT_MAX_COLOR_TARGETS = 8, CONTEXT_MAX_LISTS = 512 };
+// Draws with nothing recorded between them are kept back and recorded together: from the minimum on, as one command (P0234).
+enum : uint32_t { PENDING_DRAWS = 256, INDIRECT_MINIMUM = 4 };
 
 struct ConstantRing
 {
@@ -47,6 +49,8 @@ struct CommandContext
 	uint32_t epoch;                       // frames begun: what an earlier one took from the ring may be gone
 	uint32_t listEpoch;                   // lists begun: what an earlier one bound is not bound in this one
 	bool recording;
+	uint32_t pendingCount;
+	D3D12_DRAW_INDEXED_ARGUMENTS pending[PENDING_DRAWS];
 	ID3D12GraphicsCommandList *lists[CONTEXT_MAX_LISTS];  // made as they are needed
 };
 
@@ -63,14 +67,24 @@ struct Constants
 	const Buffer *buffer;
 	DeviceSize offset;
 };
-bool AllocateConstants(CommandContext *context, DeviceSize size, Constants *constants);
+// Up to 64 KiB never lies across two of the ring's 64 KiB pieces, the windows shaders see (dxbc_records.h).
+bool AllocateConstants(CommandContext *context, DeviceSize size, Constants *constants,
+                       DeviceSize alignment = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
 
 inline const Commands *ContextCommands(const CommandContext *context, uint32_t *count)
 {
 	*count = context->orderCount;
 	return context->order;
 }
-inline Commands CurrentCommands(const CommandContext *context) { return context->current; }
+// The draws kept back, recorded.
+void FlushDraws(CommandContext *context);
+// The list being recorded, with the draws that came before recorded in it.
+inline Commands CurrentCommands(CommandContext *context)
+{
+	if (context->pendingCount != 0)
+		FlushDraws(context);
+	return context->current;
+}
 
 }  // namespace gfx
 #endif  // T6_D3D12

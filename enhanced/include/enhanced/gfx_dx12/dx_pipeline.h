@@ -36,6 +36,7 @@ inline uint8_t GetSamplerIndex(const SamplerTable *table, uint32_t quality, uint
 
 enum : uint32_t { PIPELINE_CONSTANT_BUFFERS = 4, PIPELINE_TEXTURES = 16, PIPELINE_SAMPLERS = 16 };
 enum : uint32_t { PIPELINE_MAX_VERTEX_BINDINGS = 4, PIPELINE_MAX_VERTEX_ATTRIBUTES = 16 };
+enum : uint32_t { RECORD_STREAM = PIPELINE_MAX_VERTEX_BINDINGS };
 
 // The root signature's parameters.
 enum RootParameter : uint32_t
@@ -47,6 +48,17 @@ enum RootParameter : uint32_t
 	ROOT_TEXTURES = 6,           // t0-t15
 	ROOT_SAMPLERS = ROOT_TEXTURES + PIPELINE_TEXTURES,
 	ROOT_PARAMETERS = ROOT_SAMPLERS + PIPELINE_SAMPLERS,
+};
+
+// The root signature of draws that reach everything but b0 through their record (dxbc_records.h): the same for all of them.
+enum RecordParameter : uint32_t
+{
+	RECORD_VERTEX_SCENE,   // b0 of the vertex shader
+	RECORD_PIXEL_SCENE,    // b0 of the pixel shader
+	RECORD_WINDOW,         // b3 of both
+	RECORD_ALL_TEXTURES,   // every texture, as each kind of texture a register can be
+	RECORD_ALL_SAMPLERS,
+	RECORD_PARAMETERS,
 };
 
 // What GenerateMips draws with (dx_pass.cpp). A view it makes is not made again until frames that read it are done.
@@ -64,6 +76,8 @@ struct PipelineLayout
 	const SamplerTable *samplers;
 	CameraLatch *latch;
 	ID3D12RootSignature *handle;
+	ID3D12RootSignature *records;  // null where shaders can't index every texture
+	Buffer recordRows;             // the vertex stream that gives an instance its record's row in the window
 	MipMaker mips;
 	ViewHandle empty[7];         // by ShaderTextureDim: a texture that reads as zeros, for a register with none bound
 };
@@ -132,6 +146,7 @@ struct PipelineTable
 {
 	PipelineCache *cache;
 	PipelineLayout *layout;
+	struct PipelineWarmer *warmer;  // makes them in advance (dx_warm.h), or null
 	volatile int lock;
 	PipelineEntry entries[PIPELINE_TABLE_SIZE];
 	uint32_t count;

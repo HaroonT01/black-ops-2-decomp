@@ -4,7 +4,10 @@
 // The Vulkan renderer compiles them to SPIR-V instead; Direct3D 12 has no documentation that promises shader model 4,
 // so this is checked against the real runtime (WARP on a Windows runner, .github/workflows/d3d12-renderer.yml).
 //
-//     shader_probe <folder of .dxbc> [--warp]
+//     shader_probe <folder of .dxbc> [--warp] [--records]
+//
+// --records: every shader as the renderer rewrites it (dxbc_records.h, P0234), with the root signature those draws have.
+#include "enhanced/gfx_dx12/dxbc_records.h"
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -100,6 +103,38 @@ ID3D12RootSignature *MakeRootSignature(ID3D12Device *device)
 	return root;
 }
 
+// The renderer's for draws with records (dx_pipeline.cpp, CreateRecordLayout).
+ID3D12RootSignature *MakeRecordSignature(ID3D12Device *device)
+{
+	using namespace gfx;
+	D3D12_DESCRIPTOR_RANGE ranges[2][TABLE_REGISTERS] = {};
+	for (UINT i = 0; i < TABLE_REGISTERS; ++i)
+	{
+		ranges[0][i] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, RECORD_TEXTURES, 0, i + 1, 0};
+		ranges[1][i] = {D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, RECORD_SAMPLERS, 0, i + 1, 0};
+	}
+	D3D12_ROOT_PARAMETER parameters[5] = {};
+	for (UINT i = 0; i < 3; ++i)
+	{
+		parameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+		parameters[i].Descriptor.ShaderRegister = i == 2 ? WINDOW_REGISTER : 0;
+		parameters[i].ShaderVisibility = i == 0 ? D3D12_SHADER_VISIBILITY_VERTEX : i == 1 ? D3D12_SHADER_VISIBILITY_PIXEL : D3D12_SHADER_VISIBILITY_ALL;
+	}
+	for (UINT i = 0; i < 2; ++i)
+	{
+		parameters[3 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+		parameters[3 + i].DescriptorTable = {TABLE_REGISTERS, ranges[i]};
+		parameters[3 + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+	}
+	const D3D12_ROOT_SIGNATURE_DESC desc = {5, parameters, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
+	ID3DBlob *blob = nullptr, *errors = nullptr;
+	ID3D12RootSignature *root = nullptr;
+	if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)) ||
+	    FAILED(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), __uuidof(ID3D12RootSignature), reinterpret_cast<void **>(&root))))
+		return nullptr;
+	return root;
+}
+
 HRESULT MakePipeline(ID3D12Device *device, ID3D12RootSignature *root, const Shader &vertex, const Shader *pixel)
 {
 	std::vector<D3D12_INPUT_ELEMENT_DESC> layout;
@@ -158,6 +193,12 @@ int main(int argc, char **argv)
 		return 2;
 	std::vector<Shader> vertexShaders, pixelShaders;
 	const std::string folder = argv[1];
+	bool warp = false, records = false;
+	for (int i = 2; i < argc; ++i)
+	{
+		warp |= !strcmp(argv[i], "--warp");
+		records |= !strcmp(argv[i], "--records");
+	}
 	WIN32_FIND_DATAA found;
 	const HANDLE search = FindFirstFileA((folder + "\\*.dxbc").c_str(), &found);
 	if (search == INVALID_HANDLE_VALUE)
@@ -171,13 +212,23 @@ int main(int argc, char **argv)
 		if (!file || fread(shader.code.data(), 1, shader.code.size(), file) != shader.code.size())
 			return printf("can't read %s\n", found.cFileName), 2;
 		fclose(file);
+		if (records)
+		{
+			std::vector<uint8_t> made(shader.code.size() * 3 + 4096);
+			const char *error;
+			const size_t size = gfx::RecordShader(shader.code.data(), shader.code.size(), made.data(), made.size(), &error);
+			if (size == 0)
+				return printf("%s can't be rewritten: %s\n", found.cFileName, error), 1;
+			made.resize(size);
+			shader.code = made;
+		}
 		shader.inputs = Signature(shader.code, "ISGN");
 		shader.outputs = Signature(shader.code, "OSGN");
 		(shader.name[0] == 'v' ? vertexShaders : pixelShaders).push_back(shader);
 	} while (FindNextFileA(search, &found));
 
 	IDXGIAdapter *adapter = nullptr;
-	if (argc > 2 && !strcmp(argv[2], "--warp"))
+	if (warp)
 	{
 		IDXGIFactory4 *factory = nullptr;
 		if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&factory))) ||
@@ -188,7 +239,7 @@ int main(int argc, char **argv)
 	HRESULT result = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), reinterpret_cast<void **>(&device));
 	if (FAILED(result))
 		return printf("D3D12CreateDevice: %08lx\n", static_cast<unsigned long>(result)), 1;
-	ID3D12RootSignature *root = MakeRootSignature(device);
+	ID3D12RootSignature *root = records ? MakeRecordSignature(device) : MakeRootSignature(device);
 	if (!root)
 		return printf("the root signature was refused\n"), 1;
 

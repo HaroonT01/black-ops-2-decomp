@@ -8,6 +8,7 @@
 #ifdef T6_D3D12
 #include "enhanced/gfx_dx12/dx_context.h"
 #include "enhanced/gfx_dx12/dx_pipeline.h"
+#include "enhanced/gfx_dx12/dxbc_records.h"
 #include "enhanced/gfx_vk/vk_target.h"
 #include "enhanced/gfx_vk/vk_shader.h"
 #include "enhanced/gfx_vk/vk_buffer.h"
@@ -40,6 +41,8 @@ struct Scissor
 struct DrawBindings
 {
 	const PipelineTable *table;
+	bool linked;                    // the root signature is the one for draws with records
+	bool recordStream;              // RECORD_STREAM is bound
 	uint32_t epoch;                 // the context's listEpoch
 	bool targets;                   // OMSetRenderTargets was given the bound ones
 	PipelineDesc pipeline;
@@ -59,7 +62,7 @@ struct DrawStats
 {
 	uint32_t attempts, pipelineLookups, samplerLookups, dynamicWrites, vertexBinds, indexBinds;
 	uint32_t modelBatches, batchedModels;
-	uint32_t runs;  // draw commands recorded: draws with nothing bound between them are one in Vulkan (P0226)
+	uint32_t runs;  // draw commands recorded: draws with nothing bound between them are one (P0226, P0234)
 
 	void Add(const DrawStats &other)
 	{
@@ -111,6 +114,14 @@ struct PassState
 		D3D12_GPU_VIRTUAL_ADDRESS latchedFrom;
 		uint32_t latchedEpoch;
 	} constants[PIPELINE_CONSTANT_BUFFERS];
+	// what the last draw with a record had, all of it in memory of recording `epoch` (addresses 0: none)
+	struct
+	{
+		uint32_t epoch;
+		uint32_t table[TABLE_REGISTERS * 2];
+		uint32_t links[4];
+		D3D12_GPU_VIRTUAL_ADDRESS tableAddress, modelAddress, recordAddress;
+	} linked;
 	LatchLog latchLog;
 	uint32_t cameraMode;
 	const void *drawSource;
@@ -155,6 +166,12 @@ bool SetConstants(PassState *state, uint32_t slot, const void *data, uint32_t si
 bool UploadConstants(PassState *state, uint32_t slot);
 void DrawIndexed(PassState *state, PipelineTable *pipelines, uint32_t indexCount, uint32_t firstIndex, int32_t baseVertex);
 bool CanInstanceModels(const PassState *state, bool lit);
+// Whether the next draw reaches everything but cb0 through a record, so that it can join the ones before it (P0234).
+inline bool DrawsWithRecord(const PassState *state)
+{
+	return state != nullptr && state->context->device->useRecords && state->vertexShader != nullptr && state->vertexShader->modelModule != nullptr
+		&& (state->pixelShader == nullptr || state->pixelShader->modelModule != nullptr);
+}
 bool AllocateModels(CommandContext *context, uint32_t count, Constants *records);
 bool DrawModelBatch(PassState *state, PipelineTable *pipelines, uint32_t indexCount, uint32_t firstIndex,
                     int32_t baseVertex, const Constants &records, uint32_t count, bool lit);

@@ -16,13 +16,9 @@ extern const dvar_t *r_vkModelInstancing;
 
 namespace {
 
-// The shortest run drawn as a batch. In Vulkan a single model is one too (P0226): its record is in the same storage buffer as
-// the next one's, so the two draws need nothing bound between them.
-#ifdef T6_VULKAN
+// The shortest run drawn as a batch. A single model is one too (P0226): its record is in the same memory as the next one's, so
+// the two draws need nothing bound between them.
 constexpr unsigned MINIMUM_RUN = 1;
-#else
-constexpr unsigned MINIMUM_RUN = 2;
-#endif
 
 static_assert(sizeof(float) * gfx::MODEL_ROWS * 4 == gfx::MODEL_BYTES, "Model cb3 layout");
 

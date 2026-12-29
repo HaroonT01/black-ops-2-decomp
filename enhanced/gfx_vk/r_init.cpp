@@ -16,6 +16,9 @@
 #undef Com_sprintf
 
 extern const dvar_t *r_shaderWarming;
+#ifdef T6_D3D12
+const dvar_t *r_dxAllResources;
+#endif
 const dvar_t *r_vkModelInstancing;
 const dvar_t *r_gpuSkinning;
 #ifndef T6_D3D12
@@ -496,6 +499,9 @@ void R_VkLogLine(const char *text, const char *more)
 HRESULT R_CreateDeviceInternal(HWND hwnd, int, DXGI_SWAP_CHAIN_DESC *swapChainDesc, const GfxWindowParms *wndParms)
 {
 	swapChainDesc->OutputWindow = hwnd;
+#ifdef T6_D3D12
+	r_dxAllResources = _Dvar_RegisterInt("r_dxAllResources", 1, 0, 2, 1, "Shaders reach every texture and material value themselves, so draws with different ones are one command (Direct3D 12): 0 off, 2 a command each");
+#endif
 	r_gpuSkinning = _Dvar_RegisterBool("r_gpuSkinning", true, 0, "Bend animated models on the graphics card (Vulkan and Direct3D 12)");
 	r_vkModelInstancing = _Dvar_RegisterBool("r_vkModelInstancing", true, 0, "Draw runs of the same static model as one batch (Vulkan and Direct3D 12)");
 #ifndef T6_D3D12

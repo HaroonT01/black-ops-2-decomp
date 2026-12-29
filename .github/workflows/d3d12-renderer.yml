@@ -40,7 +40,8 @@ jobs:
         with:
           name: own-shaders
           path: own-shaders
-      - run: g++ -std=c++20 -O2 -Wall -Werror -static tests/d3d12/shader_probe.cpp -o shader_probe.exe -ld3d12 -ldxgi
+      - run: g++ -std=c++20 -O2 -Wall -Werror -static -DT6_HOST_TEST -Ienhanced/include tests/d3d12/shader_probe.cpp enhanced/gfx_dx12/dxbc_records.cpp -o shader_probe.exe -ld3d12 -ldxgi
+      - run: g++ -std=c++20 -O2 -Wall -Werror -static -DT6_HOST_TEST -Ienhanced/include tests/d3d12/records_tool.cpp enhanced/gfx_dx12/dxbc_records.cpp -o records_tool.exe
       - name: Animated models bent as the CPU bends them, bit for bit
         shell: bash
         run: |
@@ -49,9 +50,23 @@ jobs:
       - run: python tools/shaders/extract.py zones dxbc
       - name: Multiplayer's shaders
         run: ./shader_probe.exe dxbc --warp
+      - name: Multiplayer's shaders with every texture in reach
+        run: |
+          ./shader_probe.exe dxbc --warp --records
+          if ($LASTEXITCODE) { exit 1 }
+          ./records_tool.exe dxbc records
+          if ($LASTEXITCODE) { exit 1 }
+          python tests/d3d12/test_records.py dxbc records
       - run: python tools/shaders/extract.py zones_zm dxbc_zm --build t6zm_msstore
       - name: Zombies' shaders
         run: ./shader_probe.exe dxbc_zm --warp
+      - name: Zombies' shaders with every texture in reach
+        run: |
+          ./shader_probe.exe dxbc_zm --warp --records
+          if ($LASTEXITCODE) { exit 1 }
+          ./records_tool.exe dxbc_zm records_zm
+          if ($LASTEXITCODE) { exit 1 }
+          python tests/d3d12/test_records.py dxbc_zm records_zm
   build:
     runs-on: ubuntu-24.04
     steps:

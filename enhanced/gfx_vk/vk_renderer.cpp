@@ -1,6 +1,9 @@
 // enhanced/gfx_vk/vk_renderer.cpp: the renderer's instance and its lifecycle (vk_renderer.h).
 #ifdef T6_EXPLICIT
 #include "enhanced/gfx_vk/vk_renderer.h"
+#ifdef T6_D3D12
+#include "enhanced/gfx_dx12/dx_warm.h"
+#endif
 
 #include <string.h>
 
@@ -48,6 +51,9 @@ bool CreateRenderer(Renderer *renderer, const RendererDesc *desc)
 	InitTextureStore(&renderer->textures, &renderer->resources, desc->msaaSamples);
 	InitTargetStore(&renderer->targets, &renderer->textures);
 	InitShaderStore(&renderer->shaders, &renderer->device, desc->shaderArena, desc->shaderArenaSize);
+#ifdef T6_D3D12
+	renderer->pipelines.warmer = StartPipelineWarmer(&renderer->layout, &renderer->shaders);
+#endif
 	InitBufferStore(&renderer->buffers, &renderer->resources);
 	if (!CreateQueryStore(&renderer->queries, &renderer->device))
 		return Fail(renderer, API_NAME ": the query pool could not be created");
@@ -74,6 +80,10 @@ void DestroyRenderer(Renderer *renderer)
 	Device *device = &renderer->device;
 	if (device->handle != nullptr)
 		WaitDeviceIdle(device);
+#ifdef T6_D3D12
+	StopPipelineWarmer(renderer->pipelines.warmer);
+	renderer->pipelines.warmer = nullptr;
+#endif
 	for (uint32_t i = 0; i < renderer->deferredCount; ++i)
 		DestroyContext(&renderer->deferred[i]);
 	DestroyContext(&renderer->immediate);

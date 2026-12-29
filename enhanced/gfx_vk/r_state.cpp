@@ -161,10 +161,14 @@ void R_ClearAllStreamSources(GfxCmdBufPrimState *state)
 void R_DrawIndexedPrimitive(const GfxCmdBufState *__restrict, GfxCmdBufPrimState *primState, const GfxDrawPrimArgs *args)
 {
 	gfx::PassState *pass = PassOf(primState->device);
-#ifdef T6_VULKAN
+#ifdef T6_D3D12
+	const bool record = gfx::DrawsWithRecord(pass);
+#else
+	const bool record = gfx::CanInstanceModels(pass, true);
+#endif
 	// An object with a placement of its own in cb3, for a vertex shader that can read it as a model's record (P0226): the
 	// next object's draw then has nothing to bind before it. cb3 stays dirty, for a shader that can't.
-	if (primState->constantsDirty[3] && gfx::CanInstanceModels(pass, true))
+	if (primState->constantsDirty[3] && record)
 	{
 		gfx::Constants record;
 		bool ready = true;
@@ -184,7 +188,6 @@ void R_DrawIndexedPrimitive(const GfxCmdBufState *__restrict, GfxCmdBufPrimState
 				return;
 		}
 	}
-#endif
 	for (unsigned i = 0; i < 4; ++i)
 	{
 		if (!primState->constantsDirty[i])

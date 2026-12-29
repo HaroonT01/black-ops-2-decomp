@@ -1,6 +1,8 @@
 // enhanced/gfx_dx12/dx_pipeline.cpp: samplers, the root signature, state bits, shaders and pipelines (dx_pipeline.h).
 #ifdef T6_D3D12
 #include "enhanced/gfx_dx12/dx_pipeline.h"
+#include "enhanced/gfx_dx12/dx_warm.h"
+#include "enhanced/gfx_dx12/dxbc_records.h"
 #include "enhanced/gfx_vk/vk_shader.h"
 
 #ifdef T6_STORE
@@ -62,6 +64,12 @@ bool ReadDeclarations(const uint8_t *dxbc, size_t size, ShaderInterface *info)
 					info->textureDim[reg] = static_cast<uint8_t>((token >> 11) & 0x1F);
 				}
 			}
+			else if (opcode == 90 && count == 3)  // dcl_sampler
+			{
+				const uint32_t reg = Read32(code + (w + 2) * 4);
+				if (reg < 32)
+					info->samplers |= 1u << reg;
+			}
 			else if (opcode == 89 && count == 4)  // dcl_constantbuffer
 			{
 				const uint32_t reg = Read32(code + (w + 2) * 4);
@@ -75,18 +83,23 @@ bool ReadDeclarations(const uint8_t *dxbc, size_t size, ShaderInterface *info)
 	return false;
 }
 
+}  // namespace
+
 bool CreatePipeline(const PipelineLayout *root, const PipelineDesc *desc, const ShaderCode *vertex, const ShaderCode *pixel,
 	const VertexLayout *layout, ID3D12PipelineState **pipeline)
 {
-	D3D12_INPUT_ELEMENT_DESC elements[PIPELINE_MAX_VERTEX_ATTRIBUTES] = {};
+	D3D12_INPUT_ELEMENT_DESC elements[PIPELINE_MAX_VERTEX_ATTRIBUTES + 1] = {};
 	for (uint32_t i = 0; i < layout->attributeCount; ++i)
 	{
 		const VertexAttribute &attribute = layout->attributes[i];
 		elements[i] = {attribute.name, attribute.index, attribute.format, attribute.slot, attribute.offset,
 			D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0};
 	}
+	const bool records = (desc->vertexId & MODEL_VARIANT_ID) != 0;
+	if (records)
+		elements[layout->attributeCount] = {RECORD_SEMANTIC, 0, DXGI_FORMAT_R32_UINT, RECORD_STREAM, 0, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1};
 	D3D12_GRAPHICS_PIPELINE_STATE_DESC info = {};
-	info.pRootSignature = root->handle;
+	info.pRootSignature = records ? root->records : root->handle;
 	info.VS = {vertex->code, vertex->size};
 	if (pixel != nullptr)
 		info.PS = {pixel->code, pixel->size};
@@ -95,7 +108,7 @@ bool CreatePipeline(const PipelineLayout *root, const PipelineDesc *desc, const 
 		&info.RasterizerState, &info.DepthStencilState);
 	info.RasterizerState.DepthBias = desc->depthBias;
 	info.RasterizerState.SlopeScaledDepthBias = desc->depthBiasSlope;
-	info.InputLayout = {elements, layout->attributeCount};
+	info.InputLayout = {elements, layout->attributeCount + (records ? 1 : 0)};
 	info.PrimitiveTopologyType = static_cast<D3D12_PRIMITIVE_TOPOLOGY_TYPE>(desc->topology);
 	info.NumRenderTargets = desc->pass.colorCount;
 	for (uint32_t i = 0; i < desc->pass.colorCount; ++i)
@@ -109,8 +122,6 @@ bool CreatePipeline(const PipelineLayout *root, const PipelineDesc *desc, const 
 		Message(root->device, "Direct3D 12: a pipeline could not be made");
 	return SUCCEEDED(result);
 }
-
-}  // namespace
 
 void DescribeSampler(uint32_t quality, uint32_t samplerState, D3D12_SAMPLER_DESC *info)
 {
@@ -165,6 +176,63 @@ void DestroySamplers(SamplerTable *table)
 	memset(table, 0, sizeof(*table));
 }
 
+namespace {
+
+bool CreateRootSignature(const Device *device, const D3D12_ROOT_PARAMETER *parameters, uint32_t count, ID3D12RootSignature **signature)
+{
+	D3D12_ROOT_SIGNATURE_DESC desc = {};
+	desc.NumParameters = count;
+	desc.pParameters = parameters;
+	desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+	ID3DBlob *blob = nullptr, *errors = nullptr;
+	const bool made = SUCCEEDED(device->host.serializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)) &&
+		SUCCEEDED(device->handle->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), __uuidof(ID3D12RootSignature),
+			reinterpret_cast<void **>(signature)));
+	Release(errors);
+	Release(blob);
+	return made;
+}
+
+// What draws with records need. False: they are not to be had, and every draw binds what it reads.
+bool CreateRecordLayout(PipelineLayout *layout, Device *device)
+{
+	// each register's array is the whole heap, in a space of its own: a register can be any kind of texture
+	D3D12_DESCRIPTOR_RANGE ranges[2][TABLE_REGISTERS] = {};
+	for (uint32_t i = 0; i < TABLE_REGISTERS; ++i)
+	{
+		ranges[0][i] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, RECORD_TEXTURES, 0, i + 1, 0};
+		ranges[1][i] = {D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, RECORD_SAMPLERS, 0, i + 1, 0};
+	}
+	static_assert(RECORD_TEXTURES == TEXTURE_DESCRIPTORS, "a shader reaches every texture");
+	if (device->descriptors[DESCRIPTOR_SAMPLER].size < RECORD_SAMPLERS)
+		return false;
+	D3D12_ROOT_PARAMETER parameters[RECORD_PARAMETERS] = {};
+	for (uint32_t i = 0; i < RECORD_ALL_TEXTURES; ++i)
+	{
+		parameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+		parameters[i].Descriptor.ShaderRegister = i == RECORD_WINDOW ? WINDOW_REGISTER : 0;
+		parameters[i].ShaderVisibility = i == RECORD_VERTEX_SCENE ? D3D12_SHADER_VISIBILITY_VERTEX
+			: i == RECORD_PIXEL_SCENE ? D3D12_SHADER_VISIBILITY_PIXEL : D3D12_SHADER_VISIBILITY_ALL;
+	}
+	for (uint32_t i = 0; i < 2; ++i)
+	{
+		D3D12_ROOT_PARAMETER &parameter = parameters[RECORD_ALL_TEXTURES + i];
+		parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+		parameter.DescriptorTable = {TABLE_REGISTERS, ranges[i]};
+		parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+	}
+	BufferDesc desc = {};
+	desc.size = WINDOW_BYTES / MODEL_RECORD * sizeof(uint32_t);
+	desc.kind = BUFFER_DYNAMIC;
+	if (!CreateBuffer(layout->latch->resources, &desc, &layout->recordRows))
+		return false;
+	for (uint32_t i = 0; i < WINDOW_BYTES / MODEL_RECORD; ++i)
+		static_cast<uint32_t *>(layout->recordRows.memory.mapped)[i] = i * RECORD_ROWS;
+	return CreateRootSignature(device, parameters, RECORD_PARAMETERS, &layout->records);
+}
+
+}  // namespace
+
 bool CreatePipelineLayout(PipelineLayout *layout, Device *device, const SamplerTable *samplers, CameraLatch *latch)
 {
 	memset(layout, 0, sizeof(*layout));
@@ -191,18 +259,13 @@ bool CreatePipelineLayout(PipelineLayout *layout, Device *device, const SamplerT
 		parameter.DescriptorTable = {1, &ranges[i]};
 		parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 	}
-	D3D12_ROOT_SIGNATURE_DESC desc = {};
-	desc.NumParameters = ROOT_PARAMETERS;
-	desc.pParameters = parameters;
-	desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
-	ID3DBlob *blob = nullptr, *errors = nullptr;
-	const bool made = SUCCEEDED(device->host.serializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)) &&
-		SUCCEEDED(device->handle->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), __uuidof(ID3D12RootSignature),
-			reinterpret_cast<void **>(&layout->handle)));
-	Release(errors);
-	Release(blob);
-	if (!made)
+	if (!CreateRootSignature(device, parameters, ROOT_PARAMETERS, &layout->handle))
 		return false;
+	if (device->allResources && !CreateRecordLayout(layout, device))
+	{
+		Message(device, "Direct3D 12: every draw binds its own textures (no signature for all of them)");
+		device->allResources = device->useRecords = false;
+	}
 	// what an unbound register reads: a view of nothing, which gives zeros, of the kind the shader declares
 	const D3D12_SRV_DIMENSION dimensions[7] = {D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_SRV_DIMENSION_TEXTURE2D,
 		D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_SRV_DIMENSION_TEXTURE2DMS, D3D12_SRV_DIMENSION_TEXTURE3D, D3D12_SRV_DIMENSION_TEXTURECUBE};
@@ -248,6 +311,8 @@ void DestroyPipelineLayout(PipelineLayout *layout)
 	ReturnDescriptor(layout->device, layout->mips.sampler);
 	for (auto &entry : layout->mips.pipelines)
 		Release(entry.pipeline);
+	Release(layout->records);
+	DestroyBuffer(layout->latch->resources, &layout->recordRows);
 	Release(layout->handle);
 	memset(layout, 0, sizeof(*layout));
 }
@@ -339,6 +404,22 @@ bool CompileEngineShader(ShaderStore *store, const void *dxbc, size_t size, Shad
 	code->size = size;
 	memcpy(code->code, dxbc, size);
 	shader->module = code;
+	// the same shader for draws with records; without it a draw binds what the shader reads
+	if (store->device->allResources)
+	{
+		const char *error;
+		ShaderCode *const made = reinterpret_cast<ShaderCode *>(store->arena.base);
+		const size_t length = RecordShader(dxbc, size, made->code, store->arena.size - offsetof(ShaderCode, code), &error);
+		ShaderCode *const kept = length != 0 ? static_cast<ShaderCode *>(HeapAlloc(GetProcessHeap(), 0, sizeof(ShaderCode) + length)) : nullptr;
+		if (kept != nullptr)
+		{
+			kept->size = length;
+			memcpy(kept->code, made->code, length);
+			shader->modelModule = kept;
+		}
+		else if (length == 0)
+			Message(store->device, error);
+	}
 	return true;
 }
 
@@ -346,6 +427,8 @@ void DestroyEngineShader(Device *, Shader *shader)
 {
 	if (shader->module != nullptr)
 		HeapFree(GetProcessHeap(), 0, shader->module);
+	if (shader->modelModule != nullptr)
+		HeapFree(GetProcessHeap(), 0, shader->modelModule);
 }
 
 bool AddVertexAttribute(VertexLayout *layout, const SignatureElement &input, const VertexElement &element)
@@ -422,6 +505,15 @@ ID3D12PipelineState *GetPipeline(PipelineTable *table, const PipelineDesc *desc,
 		if (table->count >= PIPELINE_TABLE_SIZE - PIPELINE_TABLE_SIZE / 8)
 			return nullptr;
 		entry.desc = *desc;
+		if (table->warmer != nullptr)
+		{
+			entry.pipeline = TakeWarmPipeline(table->warmer, desc, vertex, pixel, layout);
+			if (entry.pipeline != nullptr)
+			{
+				++table->count;
+				return entry.pipeline;
+			}
+		}
 #ifdef T6_STORE
 		const long long createStart = FrameTiming_Now();
 #endif

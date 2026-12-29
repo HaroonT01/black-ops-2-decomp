@@ -1,6 +1,7 @@
 // enhanced/gfx_dx12/dx_context.cpp: command contexts and their constant rings (dx_context.h).
 #ifdef T6_D3D12
 #include "enhanced/gfx_dx12/dx_context.h"
+#include "enhanced/gfx_dx12/dxbc_records.h"
 
 #include <string.h>
 
@@ -47,6 +48,7 @@ bool CloseList(CommandContext *context)
 {
 	if (context->current == nullptr || context->orderCount == FRAME_MAX_COMMAND_LISTS)
 		return false;
+	FlushDraws(context);
 	const bool closed = SUCCEEDED(context->current->Close());
 	if (closed)
 		context->order[context->orderCount++] = context->current;
@@ -110,6 +112,7 @@ Commands BeginContext(CommandContext *context, uint32_t slot, const PassFormats 
 			return nullptr;
 	}
 	context->orderCount = 0;
+	context->pendingCount = 0;
 	if (!OpenList(context))
 		return nullptr;
 	context->recording = true;
@@ -133,14 +136,37 @@ bool AppendContext(CommandContext *immediate, CommandContext *worker)
 	return OpenList(immediate);
 }
 
-bool AllocateConstants(CommandContext *context, DeviceSize size, Constants *constants)
+void FlushDraws(CommandContext *context)
+{
+	const uint32_t count = context->pendingCount;
+	context->pendingCount = 0;
+	if (count == 0 || context->current == nullptr)
+		return;
+	const Device *device = context->device;
+	Constants list;
+	if (count >= INDIRECT_MINIMUM && device->useIndirect && device->drawIndexed != nullptr &&
+	    AllocateConstants(context, count * sizeof(context->pending[0]), &list, 16))
+	{
+		memcpy(list.data, context->pending, count * sizeof(context->pending[0]));
+		context->current->ExecuteIndirect(device->drawIndexed, count, list.buffer->handle, list.offset, nullptr, 0);
+		return;
+	}
+	for (uint32_t i = 0; i < count; ++i)
+	{
+		const D3D12_DRAW_INDEXED_ARGUMENTS &draw = context->pending[i];
+		context->current->DrawIndexedInstanced(draw.IndexCountPerInstance, draw.InstanceCount, draw.StartIndexLocation, draw.BaseVertexLocation, draw.StartInstanceLocation);
+	}
+}
+
+bool AllocateConstants(CommandContext *context, DeviceSize size, Constants *constants, DeviceSize alignment)
 {
 	ConstantRing *ring = &context->rings[context->slot];
-	const DeviceSize ALIGNMENT = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
 	for (;;)
 	{
 		const Buffer *buffer = &ring->buffers[ring->current];
-		const DeviceSize offset = (ring->used + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
+		DeviceSize offset = (ring->used + alignment - 1) & ~(alignment - 1);
+		if (size <= WINDOW_BYTES && (offset ^ (offset + size - 1)) >= WINDOW_BYTES)
+			offset = (offset + WINDOW_BYTES - 1) & ~static_cast<DeviceSize>(WINDOW_BYTES - 1);
 		if (offset + size <= buffer->size)
 		{
 			ring->used = offset + size;
