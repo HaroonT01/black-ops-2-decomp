@@ -9,6 +9,7 @@
 
 #include "bgame/bg_pmove_store.h"
 #include "cgame_mp/cg_local_mp.h"
+#include "enhanced/exact_time.h"
 
 Weapon BG_GetViewmodelWeaponIndex(const playerState_s *ps);
 Weapon BG_GetDualWieldWeapon(Weapon weapon);
@@ -55,7 +56,7 @@ static float KickCenterSpeed(playerState_s *ps, Weapon weapon)
 
 // 004C24D0  cg_view_mp.cpp:1019
 // Store: MP 14016B050, ZM 14016E1D0
-void CG_KickAngles(cg_t *cg)
+static void MoveKick(cg_t *cg)
 {
 	playerState_s *ps = &cg->predictedPlayerState;
 	const Weapon weapon = BG_GetViewmodelWeaponIndex(ps);
@@ -107,6 +108,29 @@ void CG_KickAngles(cg_t *cg)
 		}
 		if (still)
 			return;
+	}
+}
+
+// Its whole milliseconds, and the rest of the way to the frame's exact time (P0237), taken back before the next ones.
+void CG_KickAngles(cg_t *cg)
+{
+	static vec3_t s_rest;
+	for (int i = 0; i < 3; ++i)
+	{
+		// (a kick that was reset meanwhile has nothing to give back)
+		if (cg->kickAngles.v[i] != 0.0f || cg->kickAVel.v[i] != 0.0f)
+			cg->kickAngles.v[i] -= s_rest.v[i];
+		s_rest.v[i] = 0.0f;
+	}
+	MoveKick(cg);
+	const float seconds = CG_DrawnOffset(cg->time) * 0.001f;
+	for (int i = 0; i < 3 && seconds != 0.0f; ++i)
+	{
+		const float angle = cg->kickAngles.v[i], moved = angle + cg->kickAVel.v[i] * seconds;
+		if (angle * cg->kickAVel.v[i] < 0.0f || moved * angle <= 0.0f || moved > 10.0f || moved < -10.0f)
+			continue;  // on its slow way back to the centre, or there
+		cg->kickAngles.v[i] = moved;
+		s_rest.v[i] = moved - angle;
 	}
 }
 #endif

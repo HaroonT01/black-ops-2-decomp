@@ -14,6 +14,7 @@
 
 #include "cgame/cg_local.h"
 #include "client/client.h"
+#include "enhanced/exact_time.h"
 #include "gfx_d3d/r_dx.h"
 #include "qcommon/threads.h"
 #include "t6_static.h"
@@ -141,6 +142,7 @@ void SCR_UpdateScreen()
 			Store_UI_LuiRefreshA(0);
 		SND_PossiblyUpdate(0xF);
 		SCR_UpdateFrame();
+		CG_DrawnOffsetDone();  // P0237
 		updateScreenCalled = false;
 	}
 }

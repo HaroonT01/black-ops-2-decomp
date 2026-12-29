@@ -109,10 +109,13 @@ struct cg_t
 	int clientNum;       // ClientNum_t
 	int localClientNum;  // LocalClientNum_t
 	int demoType;  // DemoType: 0 is DEMO_TYPE_NONE
-	unsigned char unknownC[0x14 - 0xC];
+	int cubemapShot;  // CubemapShot: 0 is CUBEMAPSHOT_NONE
+	unsigned char unknown10[0x14 - 0x10];
 	int renderScreen;  // the server PDB's; Demo_HiResScreenshotInternal 1405DF940 sets it around the capture
 #ifdef T6_STORE
-	unsigned char unknown18[0x28 - 0x18];
+	unsigned char unknown18[0x1C - 0x18];
+	int latestSnapshotNum;
+	int latestSnapshotTime;
 	snapshot_s *snap;
 #else
 	unsigned char unknown18[0x24 - 0x18];

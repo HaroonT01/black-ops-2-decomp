@@ -9,6 +9,7 @@
 
 #include "bgame/bg_weapons_view_store.h"
 #include "cgame_mp/cg_local_mp.h"
+#include "enhanced/exact_time.h"
 #include "enhanced/fixed_movement.h"
 #include "universal/com_math.h"
 
@@ -91,7 +92,8 @@ static void MoveGunInSteps(weaponState_t *ws, int msec, vec3_t *origin, vec3_t *
 
 	weaponState_t shown = *ws;
 	const int rest = now - s_step * STEP_MSEC;
-	shown.frametime = (float)(rest > 0 ? rest : 0) * 0.001f;
+	const float exact = (float)(rest > 0 ? rest : 0) + CG_DrawnOffset(cgArray->time);  // P0237
+	shown.frametime = (exact > 0.0f ? exact : 0.0f) * 0.001f;
 	MoveGun(&shown);
 	if (angles)
 		BG_SetWeaponMovementAngles(&shown, angles);
