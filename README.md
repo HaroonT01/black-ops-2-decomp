@@ -4,7 +4,8 @@
 
 <p align="center">
   <a href="#enhanced-build"><b>Enhancements</b></a> ·
-  <a href="#simd-and-vulkan"><b>SIMD &amp; Vulkan</b></a> ·
+  <a href="#renderers"><b>Rendering</b></a> ·
+  <a href="#simd-and-cpu-performance"><b>CPU &amp; SIMD</b></a> ·
   <a href="#patch-catalog"><b>All patches</b></a> ·
   <a href="#security"><b>Security</b></a> ·
   <a href="#performance"><b>Performance</b></a> ·
@@ -15,7 +16,14 @@
 
 We're reconstructing **Call of Duty: Black Ops II** in C++ and using that work to improve how it plays on modern PCs.
 The project targets the **[Microsoft Store 1.1.8.0 release](docs/store-build.md)**. Multiplayer, Zombies and the campaign run
-with the enhanced DLLs today. Campaign defaults to Vulkan. Its new DX11 and DX12 paths still need Windows gameplay validation.
+with the enhanced DLLs today. **Three graphics backends are implemented: native Vulkan, native Direct3D 12 and Direct3D 11.**
+All three can be packaged together for each game mode, selected at startup without renderer-dispatch overhead in hot paths.
+Multiplayer and Zombies default to DX11; the campaign defaults to Vulkan. Implementation, Wine/WARP tests and native
+Windows gameplay validation are different milestones.
+
+<p align="center">
+  <b>3 renderers</b> · <b>3 game modes</b> · <b>AVX2 runtime</b> · <b>HDR10 output</b> · <b>206 recorded patches</b>
+</p>
 
 | Build | What it does |
 | --- | --- |
@@ -26,10 +34,11 @@ Both builds still rely on the original executable for functions we haven't recon
 
 > [!WARNING]
 > **Play locally with people you trust and avoid untrusted Theater files.** The [security review](docs/security.md) and
-> [issue log](records/bugs.tsv) still list open problems in snapshot and replay handling.
+> [issue log](records/bugs.tsv) document fixes and remaining risks; the enhanced build is not a guarantee of safety.
 
-**Highlights** · [High-FPS connection warning](#why-the-connection-warning-appeared-at-high-fps) ·
-[Long Zombies sessions](#long-zombies-sessions) · [SIMD benchmark](#measured-cpu-cost-of-model-lighting) ·
+**Highlights** · [GPU-driven rendering](#geometry-draw-submission-and-shader-work) ·
+[Exact-time motion](#high-frame-rates-simulation-and-exact-motion) · [WASAPI audio](#audio-over-wasapi) ·
+[SIMD benchmark](#measured-cpu-cost-of-model-lighting) · [Development measurements](#measured-submission-and-loading-improvements) ·
 [Reconstruction beyond gameplay](#beyond-gameplay)
 
 ## Enhanced build
@@ -37,9 +46,16 @@ Both builds still rely on the original executable for functions we haven't recon
 | Feature | Stock | Enhanced |
 | --- | --- | --- |
 | Mouse input | Windows cursor movement, affected by pointer speed and screen edges | Dedicated raw-input thread, no smoothing or acceleration, and `m_sens` in MW2019 units |
-| Frame limits | Max FPS menu stops at 120. Menus and loading screens have fixed limits. | Up to 1,000 or Unlimited in the menu, with separate menu and loading limits |
+| Frame limits | Max FPS menu stops at 120. Menus and loading screens have fixed limits. | Up to 1,000 or Unlimited in the menu, separate menu/loading limits, plus opt-in rendering above 1,000 FPS |
 | Display | Windows can pick a lower refresh rate in fullscreen | Native resolution by default, selectable exclusive fullscreen refresh and per-monitor DPI handling |
-| Rendering | Direct3D 11 | Direct3D 11 with flip presentation, or an experimental [native Vulkan renderer](docs/vulkan-renderer.md#running-under-wine) |
+| Rendering | Direct3D 11 | Selectable native [Vulkan](docs/vulkan-renderer.md), [Direct3D 12](docs/d3d12-renderer.md) or enhanced DX11 |
+| Graphics quality | Original 720p-oriented LOD, limited anisotropic filtering and texture heuristics | Resolution-aware LOD, 16× anisotropic filtering at Medium/High, full-size automatic textures, resolution-aware HUD and fonts |
+| HDR | SDR output | Optional [HDR10](docs/hdr.md) on all three backends; preserves the original colour grading while restoring highlight range |
+| Latency | Original timing and render queue | Precise QPC deadlines, one CPU frame in flight by default, late input, late latch on explicit APIs and [low-latency modes](docs/low-latency.md) |
+| CPU and GPU work | Original CPU skinning and per-surface draws | AVX2 hot paths, Vulkan/DX12 GPU skinning, static-model and indirect draw batching |
+| Animation and timing | Millisecond frame clock | Fixed-step MP/ZM movement, exact weapon timing, fractional-frame visual interpolation, opt-in submillisecond rendering |
+| Audio | XAudio2 game output and DirectSound voice | Low-latency WASAPI, rewritten 64-frame mixer, AVX2 multichannel output and Opus voice |
+| Multiplayer and Zombies | Original platform services | Local profiles and lobbies, optional independent online server, extended Zombies map and player support |
 | View and settings | Restricted FOV controls | Persistent FOV and scale settings, extra menu controls and a developer console with history and autocomplete |
 | Internet command sends | 33 ms minimum interval | 8 ms minimum interval, with protection for quick key taps |
 | Host snapshots | 20 per second | Configurable from 20 to 125 per second. The default is 20. |
@@ -51,18 +67,89 @@ The [local service](docs/enhanced-build.md#local-demonware-service) saves profil
 
 **Snapshot rate and simulation rate are separate.** At `sv_snapshotRate 125`, use `sv_network_fps 200` before the
 host starts. The host can send extra updates between game frames. A map
-started above 20 runs its whole game at 100 Hz. The [timing notes](docs/tick-rate.md) explain what the engine ties to a 50 ms frame.
+started above 20 runs its whole game at 100 Hz. This is separate from the client rendering rate. The [timing notes](docs/tick-rate.md) explain what the engine ties to a 50 ms frame.
 
-## SIMD and Vulkan
+## Renderers
+
+Build the combined package with `--all-renderers`. In **Settings > Graphics > Renderer**, choose a backend and restart.
+The loader selects the appropriate precompiled implementation before gameplay; each renderer has its own code and
+the other implementations never enter its hot paths. A failed startup can select another backend on the next launch
+(P0191, P0228). See the [runtime guide](docs/enhanced-build.md#renderers-one-dll-chosen-in-the-menu-p0191).
+
+| Capability | Direct3D 11 | Native Vulkan | Native Direct3D 12 |
+| --- | --- | --- | --- |
+| MP / Zombies / Campaign | Implemented | Implemented | Implemented |
+| Default in combined package | MP / Zombies | Campaign | Selectable |
+| Shader execution | Original D3D shaders | DXBC → SPIR-V | Original DXBC; optional SM5.1 record-indexed rewrite |
+| Presentation | DXGI flip/tearing where supported; exclusive mode differs | Vulkan swapchain | Native DXGI flip, tearing, exclusive fullscreen |
+| HDR10 | Optional | Optional | Optional |
+| Late latch | — | CPU or GPU | CPU |
+| Low-latency modes | DXGI queue control | Built-in, Reflex, Anti-Lag 2 | Built-in, Reflex, Anti-Lag 2, XeLL |
+| Compute skinning and shared geometry | CPU skinning | Yes | Yes |
+| GPU-driven material records and indirect draws | — | Descriptor indexing | Descriptor heap indexing / ExecuteIndirect |
+| Pipeline warm-up | — | Pipeline reuse | Map-specific background warm-up on repeat loads |
+
+The native Vulkan path is not a DX11 translation layer. DX12 owns its device, resources, command lists, pipelines,
+draw calls and swapchain; it shares engine-facing code with Vulkan at compile time rather than presenting a Vulkan frame
+through DXGI. Driver capability checks and fallback paths are documented in the renderer guides.
+
+### Presentation, HDR and latency
+
+- [**Low-latency modes**](docs/low-latency.md) (P0166, P0195): NVIDIA Reflex and AMD Anti-Lag 2 on Vulkan/DX12 where supported;
+  Intel XeLL on DX12 only; automatic or built-in pacing on other GPUs. Vendor driver integrations still need real-device validation.
+- [**Late latch**](docs/late-latch.md) (P0165): update the camera using mouse movement received after the frame's initial input
+  sample, as late as submission (CPU) or the GPU reaches the scene (Vulkan GPU mode). DX12 uses CPU latching.
+- [**HDR10**](docs/hdr.md) (P0194): 16-bit scene data and FP16 composition, original colour grading, Rec.2020/PQ 10-bit output,
+  adjustable paper white and peak brightness. Off by default. Native HDR-display validation is outstanding.
+- **Frame pacing** (P0005–P0009): high-resolution deadlines, short hybrid spin/wait, optional busy-wait comparison,
+  late input sampling and bounded render overlap. `r_renderOverlap 0` remains the low-latency default.
+- **Exact-time motion** (P0237): fractional-millisecond visual timing without changing the server's integer clock;
+  animation, snapshot interpolation and MP/ZM predicted movement, kick and weapon pose. Particles and some campaign
+  effects still use whole milliseconds. `cg_exactTime 0` restores the old timing for comparison.
+
+### Geometry, draw submission and shader work
+
+Both explicit renderers (Vulkan and DX12) have moved beyond per-object command submission:
+
+| Change | What it does |
+| --- | --- |
+| P0068, P0071 | Reuse draw state and batch compatible static models |
+| P0204, P0205, P0206, P0207, P0208 | SIMD pipeline/sampler lookups and draw sorting; skip redundant descriptor/state commands; merge contiguous world surfaces |
+| [P0223](docs/gpu-skinning.md) | GPU compute skinning writes the same vertices bit-for-bit into the draw cache; tension surfaces remain CPU-side |
+| P0226 | Pack vertices/indices into shared 32 MB pages and coalesce compatible draws; Vulkan model records use indexed storage |
+| P0227 | Vulkan descriptor-indexed textures, samplers and material constants; merge compatible draws even with differing materials |
+| [P0234](docs/d3d12-renderer.md#every-texture-within-reach-p0234) | DX12 rewrites game shaders to SM5.1 record-indexed resources, batches models and uses ExecuteIndirect |
+| [P0236](docs/d3d12-renderer.md#pipelines-made-in-advance-p0236) | DX12 records pipeline identities and warms them during subsequent map loads, instead of stalling the first draws |
+| P0229 | DX12 optimized render-target clear values |
+| P0222 | GPU timestamp per pass: shadows, depth, opaque, occlusion, transparency, post and HUD; opt-in via `com_frameTiming 1` |
+| P0228, P0232, P0233, P0235 | Vulkan descriptor, synchronization, floating-point edge-case and image-allocation fixes; diagnostic switches and device-loss recovery |
+
+The renderer-specific `r_vkAllResources` and `r_dxAllResources` settings permit comparisons with per-draw bindings
+and keep fallback paths for unsupported hardware. See [Vulkan implementation](docs/vulkan-renderer.md) and
+[DX12 implementation](docs/d3d12-renderer.md).
+
+### Visual quality
+
+- **P0224:** select model LOD and prop visibility by projected size, not merely distance/FOV. `r_lodDistance` defaults to 2;
+  at 720p, 1 restores the original thresholds.
+- **P0225:** Medium/High filtering uses 16× anisotropy; Medium blends mips; automatic texture quality uses full-size textures.
+- **P0093:** corrected layered-material normal transforms when a map loads, with no per-frame shader penalty.
+- **P0116, P0124:** remove unused bloom pass and preserve small highlights above 720p.
+- **P0120, P0121, P0122, P0123:** sharp resolution-aware font atlas and HUD/vector art; higher-resolution original equipment icons.
+- **P0194:** optional HDR10 with the original colour grade.
+
+## SIMD and CPU performance
 
 **Enhanced Multiplayer, Zombies and Campaign · [Patch records](records/patches.tsv)**
 
-The enhanced builds use SIMD for model lighting (P0069), visibility (P0070), skeletal animation (P0072–P0073)
-and collision (P0074). Vulkan also reuses draw state (P0068) and batches compatible models (P0071).
+The enhanced builds vectorize model lighting (P0069), visibility (P0070), skeletal animation (P0072–P0073),
+collision (P0074), geometry, sorting, audio and bone lookups. Vulkan and DX12 benefit from shared CPU-side changes.
 
 ### CPU vectorization
 
-Packaged enhanced Multiplayer, Zombies and Campaign require AVX2 and OS support for YMM registers. The loader checks once at startup. The game uses compile-time SIMD selection.
+Packaged enhanced Multiplayer, Zombies and Campaign require AVX2 and OS support for YMM registers. The loader checks once at startup.
+The game uses compile-time SIMD selection; no repeated CPU-feature dispatch in packaged enhanced hot paths. Narrow SIMD instructions
+and scalar tails may still be used where appropriate; this is not an SSE-only compatibility build.
 
 | Hot path | What runs in parallel | What the tests check |
 | --- | --- | --- |
@@ -73,7 +160,14 @@ Packaged enhanced Multiplayer, Zombies and Campaign require AVX2 and OS support 
 | [Swept collision bounds](enhanced/physics/phys_colgeom_visitor_simd.cpp) | One packed calculation covers all three axes of the sweep. | [Exact bounds, contents mask and geometry cache expansion](tests/enhanced/test_sweep_bounds.py) |
 | [Bone matrices](enhanced/gfx_d3d/r_model_skin_simd.cpp) | AVX2 combines two rows per vector and writes three coordinates per row. | [Rounding and all 16 matrix entries, including the four the caller owns](tests/enhanced/test_skin_matrix.py) |
 | [Pose conversion](enhanced/gfx_d3d/r_model_skin_simd.cpp) | SSE2 converts quaternions to forward and inverse transforms for mesh skinning. | [Signed zero, translation weights and inverse translations](tests/enhanced/test_skin_matrix.py) |
-| [Brush collision](enhanced/qcommon/cm_trace_simd.cpp) | SSE2 sweeps along the three box axes together. AVX2 tests eight angled faces at once, then four more when available. Crossings stay in face order. | [Executable trace checks and 250,000 host traces, including face ties](tests/enhanced/test_brush_simd.py) |
+| [Brush collision](enhanced/qcommon/cm_trace_simd.cpp) | Packed sweep bounds and AVX2 batches of angled faces preserve crossing order and tails. | [Executable trace checks and 250,000 host traces, including face ties](tests/enhanced/test_brush_simd.py) |
+| Bone-name cache misses (P0198) | Sixteen 16-bit names per AVX2 group, bounded short lists and end-aligned tails. | [Bone lookup tests](tests/enhanced/test_bone_lookup.py) |
+| Draw sorting (P0205) | Unsigned-key comparison networks and eight-wide ordered distance shifts, retaining ties. | [Draw-sort tests](tests/enhanced/test_draw_sort.py) |
+| Frustum & direction search (P0210) | Eight box corners / packed directions; preserve early sphere rejects and first maximum. | [Geometry SIMD tests](tests/enhanced/test_geometry_simd.py) |
+| Quaternion blending (P0211) | Four components in parallel with exact dot grouping and interpolation cutoff. | [Quaternion tests](tests/enhanced/test_quaternion_simd.py) |
+| Audio & voice (P0200, P0201, P0221) | AVX2 six-channel resampling, PCM/float packing and voice rate conversion; 64-frame mixer. | [Voice](tests/enhanced/test_voice_wasapi.py) · [Output](tests/enhanced/test_sound_output.py) · [Mixer](tests/enhanced/test_sound_mixer.py) |
+
+P0209 (AVX2 sound-distance curve) is a **test-only candidate** pending verified Store entry spans; live calls still use the original.
 
 ### Measured CPU cost of model lighting
 
@@ -125,7 +219,7 @@ Those require the matching game files. Only the host lighting test was run for t
 
 </details>
 
-### Vulkan draw submission
+### Shader translation and validation
 
 The [native Vulkan renderer](docs/vulkan-renderer.md#how-it-is-built) on `main` compiles the game's shader bytecode
 to SPIR-V and manages its own pipelines, resources and swap chains. The [shader tests](docs/vulkan-renderer.md#shaders)
@@ -133,7 +227,7 @@ compiled and validated **3,923 Multiplayer shaders**. Of 227,495 output componen
 the reference interpreter. The tests also document skipped comparisons, including 24 shaders with at least one
 component they couldn't decide in any run. The Zombies test set covers **3,637 shaders**.
 
-Enhanced provides three ways to reduce or measure CPU work per draw.
+Earlier Vulkan draw-submission work (retained and extended by the GPU-driven paths above):
 
 - **[State reuse](enhanced/gfx_vk/vk_draw.cpp)** carries sampler indices forward and skips repeated pipeline
   lookups, sampler lookups and redundant state commands during command recording.
@@ -143,6 +237,56 @@ Enhanced provides three ways to reduce or measure CPU work per draw.
 - **[Frame diagnostics](enhanced/qcommon/frame_timing.cpp)** add CPU time for Vulkan presentation and lighting,
   lookup counts, state changes, model batches and batched models to `com_frameTiming 1`. Subtract model batches
   from batched models to count avoided draw submissions per present.
+
+## Gameplay, services and audio
+
+### High frame rates, simulation and exact motion
+
+- **P0095, P0096, P0097:** fixed 5 ms MP/ZM movement steps, partial-step view prediction, precise weapon-delay accounting and frame-rate-independent kick/sway.
+- **P0006:** opt-in `com_submillisecondFrames 1` with `com_maxfps 0` or a cap above 1,000; applies in active MP/ZM
+  with fixed movement and in active local campaign gameplay when the renderer is ready. Server and game clocks
+  retain integer timing. Hybrid waiting (`com_busyWait 0`) is the default comparison; pure busy-wait is optional.
+- **P0237:** exact-time visual interpolation makes submillisecond frames useful rather than repeatedly showing the
+  same scene. Remaining particle/scrolling-texture/slow-camera effects and campaign kick/sway/path evaluation still
+  have millisecond timing. Native Windows gameplay tests beyond 1,000 FPS remain outstanding. A simulated clock verified cadence and call ordering.
+- **P0173:** campaign now has native renderer selection, raw input, AVX2, precise caps and explicit-renderer latency work.
+  The campaign has its own config and preserves cinematic FOV. The MP/ZM fixed movement and weapon-view overrides and
+  developer console are not yet campaign features.
+
+### Loading, stability and long sessions
+
+- Opt-in `com_frameTiming 1` reports CPU p50/p95/p99/p99.9 intervals, loading-to-active times, inflate work, Zombies asset retries,
+  Vulkan/DX12 pipeline creation, GPU pass timestamps, and sampled Zombies physical-pool usage/weapon changes.
+- Map resource cleanup and detached Zombies entity-buffer cleanup now cover additional unload/restart paths.
+- The FastFile/weapon-switch callback audit exercised one million alternating weapon iterations: 2,000,000 model lookups,
+  3,000 stand-in rebuild requests and no Hunk allocator callback invocations. This does **not** establish native game leak freedom;
+  DObj/animation tree lifetimes and inventory transitions need measured Windows testing.
+- Hybrid limiter deadline recovery, signed-clock rollover protection and wrap-safe asset retry timing improve long-running sessions.
+  See [loading and weapon allocation diagnostics](docs/enhanced-build.md#reading-a-map-load-trace).
+
+### Audio over WASAPI
+
+- **P0201:** native IAudioClient3 game output, minimum supported shared-mode period, up to eight channels and float/16/24/32-bit PCM;
+  AVX2 six-channel resampling, high-rate devices and hotplug/default-device recovery.
+- **P0221:** rewritten mixer produces 64-frame blocks instead of 256. Queued mix duration drops from 10.7 to 2.7 ms at 48 kHz,
+  and pitched sounds use a 32-tap filter rather than linear interpolation. Updated limiters and stereo effects mixing.
+- **P0200, P0102, P0103:** independent WASAPI capture/playback threads, 48 kHz Opus, packet-loss concealment, AVX2 voice rate conversion
+  and reduced buffering. The historical voice pipeline test measured 86 ms versus 229 ms before network latency.
+- Original stream decoders still supply the mixer; exclusive WASAPI playback remains a roadmap item.
+
+### Local and optional online play
+
+- Offline profiles and Custom Games; repeat matches return to the correct lobby (P0196, P0197).
+- Independent [online server](docs/online-server.md) with optional matchmaking, NAT traversal, signed accounts, profile synchronization,
+  presence, friends, parties, invitations, player counts and MP leaderboards (P0167, P0168, P0180, P0181, P0182, P0183, P0184, P0190).
+  Local play remains the default when no server is configured. Leaderboard coverage is not all modes.
+- Online message-of-the-day library with server-selected dated text and optional artwork (P0220).
+- Extended Zombies: up to eight players in supported one-team maps, expanded HUD/scoreboard and adjusted spawn/transport behavior
+  (P0185, P0186, P0187, P0188); Mob of the Dead and Origins are excluded from this eight-player playlist.
+- The unreleased DLC5 maps can be recognized when the user supplies their matching map pack. Expanded map/start-location playlists
+  (Solo and Public Match), zone priority, asset-loading robustness and map pool capacity (P0150, P0151, P0152, P0153, P0154,
+  P0155, P0156, P0157, P0158). The repository does not include those game assets.
+- Local unlock/profile tools, file sharing, offline Theater video export and UI corrections; see the detailed catalog below.
 
 ## Fixes
 
@@ -167,11 +311,13 @@ Zombies games ending early. The separate **1,022-entity limit** still applies.
 
 ## Patch catalog
 
-The tables here and in [Security](#security) cover **P0001 through P0067** on `main`. Expand a subsystem and select a patch ID to open its test.
-The [patch ledger](records/patches.tsv) lists the affected builds, functions and additional tests.
+The [patch ledger](records/patches.tsv) records **206 patches** through P0237 (IDs are non-contiguous), including
+the exact affected functions, implementation scope, tests and candidate status. The following grouped catalog and the
+[renderer](#renderers), [CPU/SIMD](#simd-and-cpu-performance) and [security](#security) sections summarize that ledger.
+Expand a subsystem to inspect the changes. Not every recorded patch is a validated live-game feature.
 
 <details>
-<summary><b>Input, movement and command delivery</b> · 8 patches</summary>
+<summary><b>Input, movement and command delivery</b></summary>
 
 | Test | Area | What changed |
 | --- | --- | --- |
@@ -190,7 +336,7 @@ The [patch ledger](records/patches.tsv) lists the affected builds, functions and
 </details>
 
 <details>
-<summary><b>Frame pacing, latency and CPU scheduling</b> · 7 patches</summary>
+<summary><b>Frame pacing, latency and CPU scheduling</b></summary>
 
 | Test | Area | What changed |
 | --- | --- | --- |
@@ -205,7 +351,7 @@ The [patch ledger](records/patches.tsv) lists the affected builds, functions and
 </details>
 
 <details>
-<summary><b>Local play, profile storage and services</b> · 12 patches</summary>
+<summary><b>Local play, profile storage and services</b></summary>
 
 | Test | Area | What changed |
 | --- | --- | --- |
@@ -216,9 +362,9 @@ The [patch ledger](records/patches.tsv) lists the affected builds, functions and
 | [P0015](tests/enhanced/test_net_start.py) | **Network startup** | Use loopback for the local service and turn off automatic UPnP discovery. |
 | [P0016](tests/enhanced/test_xcurl_provider.py) | **XCurl** | Return the offline result before the provider probes Gaming Services. |
 | [P0190](tests/enhanced/test_leaderboards.py) | **Leaderboards** | Write the player's rows after online matches and bring the Leaderboards page back to the Barracks: career, game modes, hardcore, all time, this month and this week. Not for the party games or Zombies yet. |
-| [P0191](tests/loader/renderer_choice_test.c) | **Renderer choice** | One DLL with the Direct3D 11 and the Vulkan renderer, picked in the graphics settings; no cost while playing. |
-| [P0193](docs/d3d12-renderer.md) | **Direct3D 12** | A native Direct3D 12 renderer that draws with the game's own shaders. New: not played on a real graphics card yet. |
-| [P0195](docs/low-latency.md) | **Direct3D 12 catches up** | Batches of static models, NVIDIA Reflex, AMD Anti-Lag 2 and Intel XeLL. In Vulkan too, an unloaded map's pipelines are freed. New: the vendors' modes are checked against stand-ins, not real drivers. |
+| [P0191](tests/loader/renderer_choice_test.c) | **Renderer choice** | One DLL with DX11, native Vulkan and native DX12, chosen at startup; no per-draw renderer dispatch. |
+| [P0193](docs/d3d12-renderer.md) | **Direct3D 12** | Native DX12 device, commands, shaders and DXGI presentation; tested under Wine and WARP. Later GPU-driven optimizations still need native performance validation. |
+| [P0195](docs/low-latency.md) | **Direct3D 12 features** | Static-model batches, Reflex, Anti-Lag 2, XeLL; map pipeline cleanup in both explicit renderers. Vendor integrations tested with stand-ins; real-driver validation pending. |
 | [P0194](docs/hdr.md) | **HDR** | Highlights brighter than white on an HDR display, in every renderer. Off until turned on in Settings > Advanced. New: not seen on an HDR display yet. |
 | [P0196, P0197](tests/enhanced/test_custom_games.py) | **One match after another** | An offline Custom Games match returns to its own lobby and the next one starts; it used to be disconnected or crash. |
 | [P0192](tests/enhanced/test_dual_play_hud.py) | **Field of view scale** | Keep the scale and the grenade icons' sizes the player set; the original put them back to its own at every start. |
@@ -231,7 +377,7 @@ The [patch ledger](records/patches.tsv) lists the affected builds, functions and
 </details>
 
 <details>
-<summary><b>Console, settings and user interface</b> · 6 patches</summary>
+<summary><b>Console, settings and user interface</b></summary>
 
 | Test | Area | What changed |
 | --- | --- | --- |
@@ -245,7 +391,7 @@ The [patch ledger](records/patches.tsv) lists the affected builds, functions and
 </details>
 
 <details>
-<summary><b>Display detection, startup and window handling</b> · 10 patches</summary>
+<summary><b>Display detection, startup and window handling</b></summary>
 
 | Test | Area | What changed |
 | --- | --- | --- |
@@ -263,7 +409,7 @@ The [patch ledger](records/patches.tsv) lists the affected builds, functions and
 </details>
 
 <details>
-<summary><b>Textures, geometry, effects and screenshots</b> · 9 patches</summary>
+<summary><b>Textures, geometry, effects and screenshots</b></summary>
 
 | Test | Area | What changed |
 | --- | --- | --- |
@@ -280,7 +426,7 @@ The [patch ledger](records/patches.tsv) lists the affected builds, functions and
 </details>
 
 <details>
-<summary><b>Voice, capture and scripting</b> · 12 patches</summary>
+<summary><b>Voice, capture and scripting</b></summary>
 
 | Test | Area | What changed |
 | --- | --- | --- |
@@ -289,7 +435,7 @@ The [patch ledger](records/patches.tsv) lists the affected builds, functions and
 | [P0056](tests/enhanced/test_mic_mute.py) | **Microphone gain** | Clamp amplified samples to the signed 16-bit range to prevent loud audio from wrapping into distortion. |
 | [P0102](tests/enhanced/test_voice_path.py) | **Voice codec** | Opus at 48 kHz and 64 kbit/s instead of Speex, with a decoder for each player and lost packets made up for. |
 | [P0103](tests/enhanced/test_voice_path.py) | **Voice delay** | Send each frame at once and buffer less: 86 ms from microphone to speaker in the test instead of 229, before the network. |
-| [P0201](tests/enhanced/test_sound_output.py) | **Sound through WASAPI** | Give the game's mixed sound to `IAudioClient3` instead of XAudio2, with 11 ms waiting instead of up to 32, and follow device changes. |
+| [P0201](tests/enhanced/test_sound_output.py) | **Sound through WASAPI** | IAudioClient3 low-latency output replaces XAudio2; AVX2 resampling and multichannel format conversion, native device-rate support up to 1536 kHz and device-change recovery. |
 | [P0200](tests/enhanced/test_voice_wasapi.py) | **Voice through WASAPI** | Play and record with `IAudioClient3`'s shortest buffer instead of DirectSound, on threads of its own. |
 | [P0104](tests/enhanced/test_flac.py) | **Streamed sound** | Decode music and other streamed sounds with FLAC 1.5.0 instead of 1.2.1, sample for sample the same. |
 | [P0141](tests/enhanced/test_vpx.py) | **Movies and video stream** | Play and encode VP8 with libvpx 1.17.0 instead of 1.1.0: the same pictures, and faster encoding. |
@@ -298,6 +444,44 @@ The [patch ledger](records/patches.tsv) lists the affected builds, functions and
 | [P0140](tests/enhanced/test_ecc.py) | **Connecting to players** | Agree on session keys with libtomcrypt 1.18.2 instead of 1.17, and check another player's key more strictly. |
 | [P0053](tests/enhanced/test_camera_enable.py) | **Camera capture** | Report success to the Lua interface when the WebM camera and its image are ready. |
 | [P0048](tests/enhanced/test_script_variables.py) | **Script variables** | Make all 262,143 preallocated child variable slots usable in Multiplayer and Zombies. |
+
+</details>
+
+<details>
+<summary><b>Additional timing, stability, rendering and diagnostic fixes</b></summary>
+
+| Patch | Change |
+| --- | --- |
+| P0088 | Initialize melee-assist command outputs consistently. |
+| P0089 | Print per-entity-type diagnostics before entity-pool exhaustion; does not increase the 1,022-entity limit. |
+| P0094 | Release map world buffers, vertex colours and index buffers on unload. |
+| P0105, P0106 | Harden movie/camera textures and the Atari emulator's display path. |
+| P0108, P0109 | Skip unknown draw-surface types and recover cleanly from high-resolution screenshot failures. |
+| P0113, P0115 | Graphics object creation, release, brightness preservation and sampler-table fixes. |
+| P0119 | Restore minimize button; re-create exclusive-fullscreen buffers on monitor change. |
+| P0125 | Correct animated material clocks and avoid consuming mesh slots for rejected effects. |
+| P0133, P0137 | Correct high-resolution screenshot frame tagging and texture ownership. |
+| P0164, P0172 | Release Vulkan-specific resources correctly when changing shadow quality, ending films or unloading glass geometry. |
+| P0169 | Give clients longer to connect to hosts that are still loading. |
+| P0202, P0203 | Packed cone visibility and swept geometry bounds across three axes with exact boundary behavior. |
+| P0230 | Keep enhanced replacement calls from being silently bypassed by compiler inlining. |
+| P0231 | Clean process shutdown after game teardown, with a 10-second watchdog if exit stalls. |
+
+</details>
+
+<details>
+<summary><b>Additional profiles, game content, UI and capture fixes</b></summary>
+
+| Patch | Change |
+| --- | --- |
+| P0075 | Complete DLC discovery without waiting out the content timeout. |
+| P0110, P0114, P0117, P0118 | Correct text-field scrolling, Lua file-name handling, console editing and HUD message limits. |
+| P0130 | Local file-share uploads/downloads/deletes. |
+| P0131, P0132 | Avoid offline achievement and invalid-enum settings crashes. |
+| P0134, P0135, P0136 | Local unlock command, persistent local account identifier and correct saved-file authors. |
+| P0138, P0139 | Dedicated Theater capture thread and offline WebM export to the save folder. |
+| P0160, P0162 | Fix scratch-image display and avoid starting downloads for nonexistent MOTD artwork. |
+| P0161 | Local online service supplies bandwidth and publisher-data responses; host rate behavior restored. |
 
 </details>
 
@@ -321,19 +505,43 @@ network snapshots and Theater playback.
 | [P0066](tests/enhanced/test_dynentity_gamestate.py) | **Dynamic entities** | Check model and brush identifiers against the loaded map before applying state changes. |
 | [P0067](tests/enhanced/test_live_stats.py) | **Stat updates** | Reject fields larger than the receiving buffer in Multiplayer and Zombies. |
 | [P0189](tests/enhanced/test_party_senders.py) | **Lobby messages** | Take rejoin, profile, voice and local-join messages only from the lobby's host. |
+| P0076, P0077, P0078, P0079, P0080 | **Snapshot decoding** | Validate entity, player, HUD and delta fields before applying incoming state; reject malformed or incomplete messages. |
+| P0081, P0082, P0083, P0084, P0085, P0086 | **Theater decoding** | Reject malformed replay entities, clients, actors, headers, footers and compressed blocks. |
+| P0087 | **Server commands** | Validate command arguments before dispatch. |
+| [P0100](tests/enhanced/test_inflate.py), [P0101](tests/enhanced/test_png_reader.py) | **Modern parsers** | Replace old inflate and PNG decode implementations; bound inputs and outputs. |
+| P0107, P0111, P0112 | **Online data** | Bound population image processing, group counts and service replies. |
 
 ## Performance
 
-**Matched Windows hardware comparisons are pending.** We’ll compare all three builds in the same scene with matched
-settings. A shorter packet interval alone can’t tell us how long a click takes to appear on screen.
+**Matched Windows hardware comparisons are pending.** We'll compare stock DX11 and all three enhanced backends
+in the same scene with matched settings. A shorter packet interval alone can’t tell us how long a click takes to appear on screen.
 
-| Metric | Stock D3D11 | Enhanced D3D11 | Enhanced Vulkan |
-| --- | ---: | ---: | ---: |
-| Average FPS ↑ | — | — | — |
-| 1% low FPS ↑ | — | — | — |
-| 99th percentile frame time ↓ (ms) | — | — | — |
-| Click-to-photon latency ↓ (ms) | — | — | — |
-| Game CPU usage ↓ (%) at a matched FPS cap | — | — | — |
+| Metric | Stock D3D11 | Enhanced D3D11 | Enhanced Vulkan | Enhanced DX12 |
+| --- | ---: | ---: | ---: | ---: |
+| Average FPS ↑ | — | — | — | — |
+| 1% low FPS ↑ | — | — | — | — |
+| 99th percentile frame time ↓ (ms) | — | — | — | — |
+| Click-to-photon latency ↓ (ms) | — | — | — | — |
+| Game CPU usage ↓ (%) at a matched FPS cap | — | — | — | — |
+
+### Measured submission and loading improvements
+
+These are documented development measurements, not a matched Windows hardware benchmark or an FPS claim.
+Each comparison is local to its own test scene/configuration.
+
+| Optimization | Before | After |
+| --- | ---: | ---: |
+| Vulkan shared geometry: shadow/depth draw commands (P0226) | 1,025 | 72 |
+| Vulkan shared geometry: total frame commands (P0226) | 2,135 | 865 |
+| Vulkan shared geometry: index-buffer bindings (P0226) | ~900 | 15 |
+| Vulkan resource-indexed submission (P0227) | 1,782 draws | 365 recorded commands |
+| DX12 resource-indexed submission (P0234) | ~2,600 commands | ~395 recorded commands for 2,110 draws |
+| DX12 in-draw pipeline builds, cold vs second load (P0236; Wine/software Vulkan) | ~560 | 5 |
+| Mixed-sound queued duration (P0221) | 10.7 ms | 2.7 ms |
+
+Sources: [enhanced-build measurements](docs/enhanced-build.md#multiplayer-enhancements),
+[DX12 pipeline warm-up](docs/d3d12-renderer.md#pipelines-made-in-advance-p0236).
+Audio queue duration is **not** measured microphone-to-speaker or click-to-photon latency.
 
 <details>
 <summary><b>Earlier Intel Arc observation · unoptimized Vulkan build</b></summary>
@@ -341,14 +549,14 @@ settings. A shorter packet interval alone can’t tell us how long a click takes
 An [early laptop run](docs/vulkan-renderer.md#optimisation) reported roughly 70 FPS with Vulkan and 180 FPS
 with the original Direct3D game. Vulkan was built with `-O0` at the time. It now uses `-O2`, while the default
 Direct3D reconstruction still uses `-O0`. A new comparison needs to record compiler flags and separate
-optimized builds from development builds. The table above reserves space for those matched runs.
+optimized builds from development builds. The table above reserves space for matched runs across all three enhanced backends.
 
 </details>
 
 <details>
 <summary><b>Existing measurements · Wine 9.0 · software rendering only</b></summary>
 
-Both **enhanced** renderers ran at 1280 × 720 on two CPU cores with no GPU. These runs check the rendering paths
+These older DX11 and Vulkan **enhanced** runs were at 1280 × 720 on two CPU cores with no GPU. These runs check the rendering paths
 under Wine. These figures don't predict performance on a Windows GPU.
 
 | Scene | D3D11 via wined3d / llvmpipe | Vulkan via lavapipe |
@@ -376,8 +584,7 @@ under Wine. These figures don't predict performance on a Windows GPU.
   display region and cap. Report the median across at least 30 trials and state the measurement resolution.
 
 For additional diagnostics, enable `com_frameTiming 1` in Enhanced. Once a second, the game logs FPS, work and
-wait times to `t6_frame_timing.log` or `t6_frame_timing_zm.log`. These summaries help locate stalls. Frame-time
-percentiles require individual frame captures.
+wait times to `t6_frame_timing.log` or `t6_frame_timing_zm.log`. Current summaries also include CPU interval percentiles, GPU pass timestamps on explicit backends, loading-to-active intervals, and opt-in allocation/asset diagnostics. Displayed-frame percentiles and optical latency still require external capture.
 
 </details>
 
@@ -393,41 +600,53 @@ percentiles require individual frame captures.
 
 ## Roadmap
 
-These are development goals. The [full roadmap](docs/roadmap.md) separates planned changes from ideas under consideration.
+These are development goals. The [full roadmap](docs/roadmap.md) provides subsystem details; this table distinguishes shipped changes awaiting validation from future work.
 
 | Stage | Work | Next milestone |
 | --- | --- | --- |
-| **Benchmarking** | [SIMD and draw submission](#simd-and-vulkan) | Measure representative scenes in both game modes. Include early rejection cases where scalar culling can win. |
-| **In progress** | [Vulkan](docs/vulkan-renderer.md#milestones) | Check image quality, fullscreen behavior and frame pacing on Windows GPUs against Direct3D 11. |
+| **Benchmarking** | [CPU/SIMD](#simd-and-cpu-performance) and [renderers](#renderers) | Matched native Windows MP, ZM and campaign runs; visual parity, p99, GPU costs and latency across DX11/Vulkan/DX12. |
+| **Validation** | [Vulkan](docs/vulkan-renderer.md#milestones) and [DX12](docs/d3d12-renderer.md#still-to-do) | Verify new GPU-driven paths, Intel Arc driver fixes, real driver latency integrations and campaign DX11/DX12 on physical GPUs. |
+| **Validation** | [HDR](docs/hdr.md) and exact-time motion | Physical HDR display tests; native >1,000 FPS gameplay and motion verification. |
+| **In progress** | FastFile loading and allocation audit | Measure cold/warm loads and native weapon-switch/DObj/Hunk retention; profile before claiming leak removal. |
 | **In progress** | [Profiles](docs/roadmap.md#player-profile-in-progress) | Connect local storage to rank, XP, prestige, calling cards, emblems and clan tags. |
 | **Planned** | [Security](docs/security.md) | Add validation and regression tests for the remaining snapshot and Theater readers. |
-| **Planned** | [Input and timing](docs/roadmap.md#latency-and-presentation) | Sample mouse rotation closer to submission across the world, weapon and post-processing views. Check movement, physics and effects across frame rates. |
+| **In progress** | [Input and timing](docs/roadmap.md#latency-and-presentation) | Extend exact-time coverage to remaining visual effects and campaign weapon motion; validate fixed-step simulation and late latch. |
 | **Planned** | [Audio](docs/roadmap.md#audio) | Exclusive playback as an option (shared low-latency WASAPI is in: P0200, P0201). |
 | **Planned** | [CPU scheduling](docs/roadmap.md#threading) | Profile main-thread stalls and worker utilization before scaling worker counts with CPU cores. |
 | **Long term** | [Networking](docs/tick-rate.md) | Evaluate a lower interpolation margin and a higher simulation rate while preserving script and replay timing. |
 | **Long term** | [Game modules](docs/roadmap.md#one-executable-for-mp-zm-and-campaign-open) | Reconstruct Multiplayer, Zombies and Campaign behind one executable. Explore a [subsystem-by-subsystem Rust port](docs/roadmap.md#rust-rewrite) against the verified C++ implementation. |
 
-**Under consideration** · HDR output, direct GPU-visible uploads on Resizable BAR hardware, ultrawide HUD scaling,
+**Under consideration** · Direct GPU-visible uploads on Resizable BAR hardware, ultrawide HUD scaling,
 custom maps and scripts, offline unlocks, a higher Zombies entity limit and frame-rate-independent Theater playback.
 
 ## Build and test
 
 On Linux, use **Python 3.12** and **LLVM 23** with Clang, LLD and LLVM tools on `PATH`, as in
 [CI](.github/workflows/check.yml). From the repository root, place the matching executables in
-`originals/t6mp_msstore.exe` and `originals/t6zm_msstore.exe` for the modes you want to build.
+`originals/t6mp_msstore.exe`, `originals/t6zm_msstore.exe` and/or `originals/t6sp_msstore.exe` for the modes you want to build.
 The tools check their SHA-256 hashes against [target.toml](target.toml).
 
 ```sh
 python3 -m pip install -r tests/differential/requirements.txt
-python3 tools/build_runtime.py --build t6mp_msstore
-python3 tools/build_runtime.py --build t6zm_msstore
-# every renderer in one DLL, picked in the settings menu (Graphics > Renderer)
+# Recommended: every renderer in one DLL per mode (Graphics > Renderer)
 python3 tools/build_runtime.py --build t6mp_msstore --all-renderers
+python3 tools/build_runtime.py --build t6zm_msstore --all-renderers
+python3 tools/build_runtime.py --build t6sp_msstore --all-renderers
 ```
 
-Add `--vulkan` to either build command for the Vulkan build. The runtime goes to `build/<build>/runtime/` or
-`build/<build>/runtime-vulkan/`. Follow the [installation guide](docs/enhanced-build.md#installing) to use
-the loader and the DLL for your mode.
+The combined package is written to `build/<build>/runtime-all/`. For single-renderer packages use no renderer flag
+(DX11, `runtime/`), `--vulkan` (`runtime-vulkan/`) or `--d3d12` (`runtime-d3d12/`).
+Use only one of these renderer options. Copy the appropriate loader, mode DLL and accompanying files
+according to the [installation guide](docs/enhanced-build.md#installing).
+
+| Mode | Build ID | Enhanced DLL |
+| --- | --- | --- |
+| Multiplayer | `t6mp_msstore` | `t6_enhanced.dll` |
+| Zombies | `t6zm_msstore` | `t6_enhanced_zm.dll` |
+| Campaign | `t6sp_msstore` | `t6_enhanced_sp.dll` |
+
+All packages require AVX2 and OS YMM-state support. Use your own matching Store installation; the original game
+executables/assets are not replaced by a standalone fully reconstructed game.
 
 <details>
 <summary><b>Build the faithful libraries and compare functions with the originals</b></summary>
